@@ -8,6 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -453,8 +455,12 @@ class GitHubApiClient {
     private fun normalizeRepositoryName(value: String): String {
         val normalized = value.trim().removePrefix("https://github.com/").trimEnd('/')
         val parts = normalized.split('/')
-        require(parts.size == 2 && parts.all { it.isNotBlank() && !it.contains("..") }) {
-            "نام مخزن باید به شکل owner/repository باشد."
+        require(
+            parts.size == 2 &&
+                parts.all { part -> part.matches(Regex("^[A-Za-z0-9_.-]{1,100}$")) } &&
+                parts.none { it == "." || it == ".." }
+        ) {
+            "نام مخزن باید به شکل owner/repository معتبر باشد."
         }
         return parts.joinToString("/")
     }
