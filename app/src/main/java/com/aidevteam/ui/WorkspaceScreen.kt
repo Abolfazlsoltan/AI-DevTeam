@@ -294,7 +294,7 @@ fun WorkspaceScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Verified, contentDescription = null)
+                            Icon(Icons.Default.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(7.dp))
                             Text("بررسی ساختار پروژه")
                         }
@@ -681,7 +681,7 @@ private fun ValidationReportCard(report: WorkspaceValidationReport) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Verified, contentDescription = null, tint = tint)
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = tint)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text("گزارش بررسی ایستا", fontWeight = FontWeight.Bold, fontSize = 13.sp)
