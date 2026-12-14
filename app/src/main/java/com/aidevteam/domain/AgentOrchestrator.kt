@@ -8,8 +8,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
+import com.aidevteam.offline.LocalModelCatalog
+import com.aidevteam.offline.LocalModelRuntime
 
-class AgentOrchestrator(private val client: HuggingFaceClient) {
+class AgentOrchestrator(
+    private val client: HuggingFaceClient,
+    private val localRuntime: LocalModelRuntime? = null
+) {
     suspend fun runProject(
         request: String,
         token: String,
@@ -63,7 +68,7 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
 
         val planningResult: Result<String> = try {
             Result.success(
-                client.chatCompletion(
+                complete(
                     token = token,
                     model = managerModel,
                     systemPrompt = managerSystemPrompt,
@@ -148,7 +153,7 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
                             val systemPrompt = promptOverrides[role.id]
                                 ?.takeIf { it.isNotBlank() } ?: role.systemPrompt
 
-                            val output = client.chatCompletion(
+                            val output = complete(
                                 token = token,
                                 model = model,
                                 systemPrompt = systemPrompt,
@@ -216,7 +221,7 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
         """.trimIndent()
 
         val finalReport = try {
-            client.chatCompletion(
+            complete(
                 token = token,
                 model = managerModel,
                 systemPrompt = managerSystemPrompt + "\n\n" + synthesisPrompt,
@@ -242,6 +247,29 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
         return AgentReport(
             listOf(AgentProgress(manager, managerModel, AgentStatus.COMPLETED)) + completed,
             finalReport
+        )
+    }
+
+
+    private suspend fun complete(
+        token: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 1800
+    ): String {
+        if (model == LocalModelCatalog.MODEL_ID) {
+            val runtime = localRuntime
+                ?: throw IllegalStateException("موتور مدل آفلاین راه‌اندازی نشده است.")
+            return runtime.complete(systemPrompt = systemPrompt, userPrompt = userPrompt)
+        }
+        if (token.isBlank()) throw IllegalStateException("برای مدل آنلاین باید حساب Hugging Face متصل باشد.")
+        return client.chatCompletion(
+            token = token,
+            model = model,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            maxTokens = maxTokens
         )
     }
 
