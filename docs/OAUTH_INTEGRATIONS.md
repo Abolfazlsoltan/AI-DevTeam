@@ -7,7 +7,7 @@
 شناسه‌های OAuth محرمانه نیستند، اما باید متعلق به اپلیکیشن AI DevTeam باشند. آن‌ها را در مخزن GitHub از مسیر **Settings → Secrets and variables → Actions → Variables** با این نام‌ها اضافه کنید:
 
 - `HUGGINGFACE_OAUTH_CLIENT_ID`
-- `GITHUB_OAUTH_CLIENT_ID`
+- `GH_OAUTH_CLIENT_ID`
 
 Workflow این دو مقدار را هنگام ساخت APK به BuildConfig تزریق می‌کند. هیچ Client Secret یا توکن کاربر نباید در APK یا کد منبع قرار بگیرد.
 
@@ -22,7 +22,7 @@ Workflow این دو مقدار را هنگام ساخت APK به BuildConfig ت
 
 1. در [Developer Settings](https://github.com/settings/developers) یک OAuth App برای AI DevTeam بسازید.
 2. Device Flow را در تنظیمات همان اپ فعال کنید.
-3. Client ID را در متغیر `GITHUB_OAUTH_CLIENT_ID` قرار دهید.
+3. Client ID را در متغیر `GH_OAUTH_CLIENT_ID` قرار دهید.
 4. برنامه هنگام اتصال scope `repo` درخواست می‌کند تا بتواند در مخزن انتخاب‌شده شاخه و Pull Request بسازد و وضعیت CI را بخواند.
 
 بعد از ثبت متغیرها، یک commit جدید روی `main` بزنید یا workflow را اجرا کنید تا APK بعدی با شناسه‌های OAuth ساخته شود.
