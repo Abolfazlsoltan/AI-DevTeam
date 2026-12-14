@@ -94,6 +94,7 @@ fun WorkspaceScreen(
     var localMessage by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(emptyList<FileRevision>()) }
+    var localPendingBatch by remember(store) { mutableStateOf<ChangeBatch?>(null) }
 
     fun refreshProjects() {
         projects = store.listProjects()
@@ -108,7 +109,9 @@ fun WorkspaceScreen(
     LaunchedEffect(projects) {
         if (selectedProjectId.isBlank() && projects.isNotEmpty()) selectedProjectId = projects.first().id
     }
-    LaunchedEffect(selectedProjectId) {
+    LaunchedEffect(selectedProjectId, reloadKey) {
+        localPendingBatch = if (selectedProjectId.isBlank()) null
+        else store.pendingBatches(selectedProjectId).firstOrNull()
         files = if (selectedProjectId.isBlank()) emptyList() else store.listFiles(selectedProjectId)
         if (selectedPath.isNotBlank()) {
             val current = files.firstOrNull { it.path == selectedPath }
@@ -119,6 +122,7 @@ fun WorkspaceScreen(
 
     val currentProject = projects.firstOrNull { it.id == selectedProjectId }
     val selectedFile = files.firstOrNull { it.path == selectedPath }
+    val batchToReview = pendingBatch?.takeIf { it.projectId == selectedProjectId } ?: localPendingBatch
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -385,12 +389,12 @@ fun WorkspaceScreen(
                 }
             }
 
-            if (pendingBatch != null) {
+            if (batchToReview != null) {
                 item {
                     ChangeReviewCard(
-                        batch = pendingBatch,
-                        onApprove = { onApprove(pendingBatch.id) },
-                        onReject = { onReject(pendingBatch.id) }
+                        batch = batchToReview,
+                        onApprove = { onApprove(batchToReview.id) },
+                        onReject = { onReject(batchToReview.id) }
                     )
                 }
             }
