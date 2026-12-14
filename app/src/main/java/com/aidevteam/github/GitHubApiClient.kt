@@ -266,7 +266,7 @@ class GitHubApiClient {
                     return@withContext GitHubCheckResult(
                         GitHubCheckState.NO_WORKFLOW,
                         "توکن به Actions دسترسی خواندن ندارد؛ مجوز Actions: Read-only را به Fine-grained token اضافه کن.",
-                        publication.pullRequestUrl
+                        null
                     )
                 }
                 onStatus("دریافت وضعیت GitHub Actions ناموفق بود؛ دوباره تلاش می‌شود.")
@@ -284,7 +284,7 @@ class GitHubApiClient {
                     return@withContext GitHubCheckResult(
                         GitHubCheckState.NO_WORKFLOW,
                         "هیچ GitHub Actionsای برای این commit اجرا نشد. مخزن به workflow قابل اجرا نیاز دارد.",
-                        publication.pullRequestUrl
+                        null
                     )
                 }
                 onStatus("منتظر شروع workflow مربوط به Pull Request هستیم...")
@@ -333,7 +333,7 @@ class GitHubApiClient {
         GitHubCheckResult(
             GitHubCheckState.TIMED_OUT,
             "زمان انتظار برای GitHub Actions تمام شد؛ workflow ممکن است هنوز در صف یا در حال اجرا باشد.",
-            latestRunUrl ?: publication.pullRequestUrl
+            latestRunUrl
         )
     }
 
