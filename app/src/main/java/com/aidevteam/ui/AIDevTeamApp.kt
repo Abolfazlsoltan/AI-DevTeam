@@ -201,7 +201,7 @@ fun AIDevTeamApp() {
     val scope = rememberCoroutineScope()
     val appUpdateManager = remember(context) { AppUpdateManager(context) }
     var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var appUpdateStatus by remember { mutableStateOf("در حال آماده‌سازی بررسی نسخه...") }
+    var appUpdateStatus by remember { mutableStateOf("") }
     var appUpdateBusy by remember { mutableStateOf(false) }
 
     fun checkForAppUpdate() {
@@ -1719,7 +1719,7 @@ private fun AppUpdateCard(
                 Column(Modifier.weight(1f)) {
                     Text("به‌روزرسانی برنامه", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
-                        updateInfo?.let { "نسخه جدید ${it.latestVersion}" } ?: "بررسی خودکار و دستی نسخه‌ها",
+                        updateInfo?.let { "نسخه جدید ${it.latestVersion}" } ?: "نسخه برنامه",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1727,7 +1727,9 @@ private fun AppUpdateCard(
                 if (busy) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
                 else if (updateInfo != null) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
             }
-            Text(status, fontSize = 11.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (status.isNotBlank()) {
+                Text(status, fontSize = 11.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (updateInfo != null && updateInfo.releaseNotes.isNotBlank()) {
                 Text("تغییرات نسخه: ${updateInfo.releaseNotes}", fontSize = 11.sp, lineHeight = 18.sp)
             }
@@ -1752,12 +1754,6 @@ private fun AppUpdateCard(
                 Spacer(Modifier.width(8.dp))
                 Text("بررسی دوباره نسخه")
             }
-            Text(
-                "برای به‌روزرسانی، برنامه را حذف نکن. نصب‌کننده اندروید نسخه جدید را روی نسخه فعلی جایگزین می‌کند و اطلاعات و پروژه‌های ذخیره‌شده را نگه می‌دارد. تأیید نهایی نصب طبق امنیت اندروید با خودت است.",
-                fontSize = 10.sp,
-                lineHeight = 17.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
