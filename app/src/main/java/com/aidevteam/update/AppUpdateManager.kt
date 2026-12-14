@@ -244,16 +244,23 @@ class AppUpdateManager(private val context: Context) {
             context.packageManager.getPackageInfo(context.packageName, flags)
         }
 
-    private fun PackageInfo.longVersionCodeCompat(): Long =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else @Suppress("DEPRECATION") versionCode.toLong()
+    private fun PackageInfo.longVersionCodeCompat(): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            versionCode.toLong()
+        }
+    }
 
-    private fun PackageInfo.signaturesCompat(): Array<android.content.pm.Signature> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    private fun PackageInfo.signaturesCompat(): Array<android.content.pm.Signature> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             signingInfo?.apkContentsSigners ?: emptyArray()
         } else {
             @Suppress("DEPRECATION")
             signatures ?: emptyArray()
         }
+    }
 
     private fun openConnection(address: String, accept: String, readTimeout: Int): HttpURLConnection {
         val connection = URL(address).openConnection() as HttpURLConnection
