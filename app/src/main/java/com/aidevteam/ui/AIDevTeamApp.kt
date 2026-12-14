@@ -96,6 +96,12 @@ import com.aidevteam.data.HuggingFaceClient
 import com.aidevteam.data.HuggingFaceModel
 import com.aidevteam.data.HuggingFaceUser
 import com.aidevteam.data.SecureTokenStore
+import com.aidevteam.data.SecureGitHubTokenStore
+import com.aidevteam.github.GitHubApiClient
+import com.aidevteam.github.GitHubUser
+import com.aidevteam.github.GitHubPublication
+import com.aidevteam.github.GitHubCheckResult
+import com.aidevteam.github.GitHubCheckState
 import com.aidevteam.domain.AgentOrchestrator
 import com.aidevteam.domain.AgentProgress
 import com.aidevteam.domain.AgentRole
@@ -126,6 +132,8 @@ fun AIDevTeamApp() {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
     val tokenStore = remember { SecureTokenStore(context) }
+    val gitHubTokenStore = remember { SecureGitHubTokenStore(context) }
+    val gitHubClient = remember { GitHubApiClient() }
     val promptStore = remember { AgentPromptStore(context) }
     val workspaceStore = remember { WorkspaceStore(context) }
     val localRuntime = remember { LocalModelRuntimeHolder.get(context) }
@@ -136,6 +144,18 @@ fun AIDevTeamApp() {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     var token by remember { mutableStateOf(tokenStore.read()) }
     var hfUser by remember { mutableStateOf<HuggingFaceUser?>(null) }
+    var gitHubToken by remember { mutableStateOf(gitHubTokenStore.read()) }
+    var gitHubUser by remember { mutableStateOf<GitHubUser?>(null) }
+    var gitHubTokenInput by rememberSaveable { mutableStateOf("") }
+    var gitHubRepository by rememberSaveable {
+        mutableStateOf(preferences.getString("github_repository", "") ?: "")
+    }
+    var gitHubMessage by remember { mutableStateOf("") }
+    var gitHubError by remember { mutableStateOf(false) }
+    var gitHubLoading by remember { mutableStateOf(false) }
+    var remotePublishing by remember { mutableStateOf(false) }
+    var remotePublication by remember { mutableStateOf<GitHubPublication?>(null) }
+    var remoteCheckResult by remember { mutableStateOf<GitHubCheckResult?>(null) }
     var clientId by rememberSaveable { mutableStateOf(preferences.getString("oauth_client_id", "") ?: "") }
     var manualToken by rememberSaveable { mutableStateOf("") }
     var authMessage by remember { mutableStateOf("") }
@@ -232,6 +252,23 @@ fun AIDevTeamApp() {
                     workspaceBuildError = true
                 }
             }
+        }
+    }
+
+    LaunchedEffect(gitHubToken) {
+        val activeToken = gitHubToken
+        if (activeToken.isNullOrBlank()) {
+            gitHubUser = null
+            return@LaunchedEffect
+        }
+        try {
+            gitHubUser = gitHubClient.whoAmI(activeToken)
+            gitHubMessage = "GitHub متصل است."
+            gitHubError = false
+        } catch (error: Exception) {
+            gitHubUser = null
+            gitHubMessage = error.message ?: "بررسی اتصال GitHub ناموفق بود."
+            gitHubError = true
         }
     }
 
@@ -335,6 +372,115 @@ fun AIDevTeamApp() {
             } finally {
                 modelsLoading = false
             }
+        }
+    }
+
+    fun connectGitHub(candidate: String) {
+        if (candidate.isBlank()) {
+            gitHubMessage = "توکن GitHub را وارد کنید."
+            gitHubError = true
+            return
+        }
+        scope.launch {
+            gitHubLoading = true
+            gitHubMessage = "در حال بررسی مجوز GitHub..."
+            gitHubError = false
+            try {
+                val account = gitHubClient.whoAmI(candidate.trim())
+                gitHubTokenStore.save(candidate.trim())
+                gitHubToken = candidate.trim()
+                gitHubUser = account
+                gitHubTokenInput = ""
+                gitHubMessage = "حساب ${account.login} با موفقیت متصل شد."
+                gitHubError = false
+            } catch (error: Exception) {
+                gitHubMessage = error.message ?: "اتصال GitHub ناموفق بود."
+                gitHubError = true
+            } finally {
+                gitHubLoading = false
+            }
+        }
+    }
+
+    fun publishWorkspaceToGitHub(project: WorkspaceProject) {
+        val activeToken = gitHubToken
+        val repository = gitHubRepository.trim()
+        if (activeToken.isNullOrBlank() || gitHubUser == null) {
+            gitHubMessage = "ابتدا GitHub را در تنظیمات متصل کنید."
+            gitHubError = true
+            activeTab = AppTab.SETTINGS
+            return
+        }
+        if (repository.isBlank()) {
+            gitHubMessage = "نام مخزن را در تنظیمات وارد کنید (owner/repository)."
+            gitHubError = true
+            activeTab = AppTab.SETTINGS
+            return
+        }
+        val files = workspaceStore.listFiles(project.id)
+        if (files.isEmpty()) {
+            workspaceBuildMessage = "پروژه هیچ فایلی برای انتشار ندارد."
+            workspaceBuildError = true
+            return
+        }
+        scope.launch {
+            remotePublishing = true
+            remotePublication = null
+            remoteCheckResult = null
+            workspaceBuildMessage = "در حال آماده‌سازی شاخه امن GitHub..."
+            workspaceBuildError = false
+            try {
+                val publication = gitHubClient.publishWorkspace(
+                    token = activeToken,
+                    repository = repository,
+                    project = project,
+                    files = files,
+                    title = "Workspace validation: ${project.name}",
+                    summary = "ارسال snapshot پروژه برای build و test از طریق Pull Request.",
+                    onStatus = { status -> workspaceBuildMessage = status }
+                )
+                remotePublication = publication
+                workspaceBuildMessage = "Pull Request #${publication.pullRequestNumber} ساخته شد؛ منتظر CI هستیم."
+                val check = gitHubClient.waitForChecks(
+                    token = activeToken,
+                    publication = publication,
+                    timeoutSeconds = 300L,
+                    onStatus = { status -> workspaceBuildMessage = status }
+                )
+                remoteCheckResult = check
+                workspaceBuildError = check.state == GitHubCheckState.FAILED
+                workspaceBuildMessage = when (check.state) {
+                    GitHubCheckState.PASSED -> "Build/CI با موفقیت پایان یافت."
+                    GitHubCheckState.FAILED -> "Build/CI ناموفق بود؛ لاگ خطا آماده بررسی متخصصان است."
+                    GitHubCheckState.NO_WORKFLOW -> "شاخه و Pull Request ساخته شد، اما workflow قابل اجرا در مخزن پیدا نشد."
+                    GitHubCheckState.TIMED_OUT -> "زمان انتظار تمام شد؛ وضعیت CI را در GitHub بررسی کن."
+                }
+            } catch (error: Exception) {
+                workspaceBuildMessage = error.message ?: "انتشار و اعتبارسنجی GitHub ناموفق بود."
+                workspaceBuildError = true
+            } finally {
+                remotePublishing = false
+            }
+        }
+    }
+
+    fun requestFixForRemoteFailure(project: WorkspaceProject) {
+        val result = remoteCheckResult
+        if (result?.state != GitHubCheckState.FAILED) return
+        val prompt = buildString {
+            append("CI در GitHub برای commit منتشرشده ناموفق شد. لطفاً گزارش متخصصان و لاگ واقعی را بررسی کن و فقط تغییرات لازم برای رفع خطا را پیشنهاد بده.\n\n")
+            append("نتیجه: ").append(result.message).append("\n\n")
+            append("لاگ‌های خطا:\n").append(result.failureLog.take(18_000))
+        }
+        startWorkspaceBuild(project, prompt)
+    }
+
+    fun openRemoteLink(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            workspaceBuildMessage = "باز کردن لینک GitHub ناموفق بود: ${it.message}"
+            workspaceBuildError = true
         }
     }
 
@@ -633,6 +779,14 @@ fun AIDevTeamApp() {
                     onBuild = ::startWorkspaceBuild,
                     onApprove = ::approveWorkspaceBatch,
                     onReject = ::rejectWorkspaceBatch,
+                    githubConnected = gitHubUser != null && !gitHubToken.isNullOrBlank(),
+                    githubRepository = gitHubRepository,
+                    remotePublishing = remotePublishing,
+                    remotePublication = remotePublication,
+                    remoteCheckResult = remoteCheckResult,
+                    onPublishToGitHub = ::publishWorkspaceToGitHub,
+                    onOpenRemoteLink = ::openRemoteLink,
+                    onRequestRemoteFix = ::requestFixForRemoteFailure,
                     onExportProject = { project ->
                         archiveProjectId = project.id
                         val safeName = project.name.replace("/", "_").replace("\\", "_")
@@ -722,6 +876,25 @@ fun AIDevTeamApp() {
                     onParallelismChange = {
                         parallelism = it
                         preferences.edit().putInt("parallelism", it.toInt()).apply()
+                    },
+                    gitHubUsername = gitHubUser?.login,
+                    gitHubTokenInput = gitHubTokenInput,
+                    onGitHubTokenChange = { gitHubTokenInput = it },
+                    gitHubRepository = gitHubRepository,
+                    onGitHubRepositoryChange = {
+                        gitHubRepository = it
+                        preferences.edit().putString("github_repository", it).apply()
+                    },
+                    gitHubMessage = gitHubMessage,
+                    gitHubError = gitHubError,
+                    gitHubLoading = gitHubLoading,
+                    onConnectGitHub = { connectGitHub(gitHubTokenInput) },
+                    onDisconnectGitHub = {
+                        gitHubTokenStore.clear()
+                        gitHubToken = null
+                        gitHubUser = null
+                        gitHubMessage = "اتصال GitHub قطع شد."
+                        gitHubError = false
                     }
                 )
             }
@@ -1212,7 +1385,17 @@ private fun SettingsScreen(
     onConnectToken: () -> Unit,
     onDisconnect: () -> Unit,
     parallelism: Float,
-    onParallelismChange: (Float) -> Unit
+    onParallelismChange: (Float) -> Unit,
+    gitHubUsername: String?,
+    gitHubTokenInput: String,
+    onGitHubTokenChange: (String) -> Unit,
+    gitHubRepository: String,
+    onGitHubRepositoryChange: (String) -> Unit,
+    gitHubMessage: String,
+    gitHubError: Boolean,
+    gitHubLoading: Boolean,
+    onConnectGitHub: () -> Unit,
+    onDisconnectGitHub: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1282,6 +1465,78 @@ private fun SettingsScreen(
                     AnimatedVisibility(authMessage.isNotBlank()) {
                         Text(authMessage, fontSize = 11.sp, color = if (authError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, lineHeight = 18.sp)
                     }
+                }
+            }
+        }
+        item {
+            Card(shape = RoundedCornerShape(21.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("GitHub · اجرای واقعی CI", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                gitHubUsername?.let { "متصل با حساب $it" } ?: "برای انتشار شاخه و دریافت نتیجه Actions",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (gitHubUsername != null) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        }
+                    }
+                    Text(
+                        "یک Fine-grained Personal Access Token بساز و فقط به مخزن موردنظر دسترسی بده: Contents (Read and write)، Pull requests (Read and write)، Actions (Read-only). Metadata (Read-only) نیز لازم است.",
+                        fontSize = 11.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (gitHubUsername == null) {
+                        OutlinedTextField(
+                            value = gitHubTokenInput,
+                            onValueChange = onGitHubTokenChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("GitHub fine-grained token") },
+                            placeholder = { Text("github_pat_…") },
+                            visualTransformation = PasswordVisualTransformation()
+                        )
+                        Button(
+                            onClick = onConnectGitHub,
+                            enabled = !gitHubLoading && gitHubTokenInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (gitHubLoading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Default.Key, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("بررسی و ذخیره امن توکن GitHub")
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = gitHubRepository,
+                            onValueChange = onGitHubRepositoryChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("مخزن مقصد (owner/repository)") },
+                            placeholder = { Text("username/my-project") }
+                        )
+                        OutlinedButton(onClick = onDisconnectGitHub, modifier = Modifier.fillMaxWidth()) {
+                            Text("قطع اتصال GitHub")
+                        }
+                    }
+                    if (gitHubMessage.isNotBlank()) {
+                        Text(
+                            gitHubMessage,
+                            fontSize = 11.sp,
+                            color = if (gitHubError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                            lineHeight = 18.sp
+                        )
+                    }
+                    TextButton(
+                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/personal-access-tokens/new"))) },
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("ساخت Fine-grained token") }
                 }
             }
         }
