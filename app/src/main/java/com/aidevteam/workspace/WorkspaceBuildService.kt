@@ -39,7 +39,9 @@ class WorkspaceBuildService(
         require(files.size <= WorkspacePolicy.MAX_FILES_PER_PROJECT)
 
         onStatus("در حال آماده‌سازی فایل‌های فعلی پروژه...")
-        val workspaceContext = files
+        val sensitiveFilesExcluded = files.count { WorkspacePolicy.isSensitivePath(it.path) }
+        val safeFiles = files.filterNot { WorkspacePolicy.isSensitivePath(it.path) }
+        val workspaceContext = safeFiles
             .sortedBy { it.path }
             .take(35)
             .joinToString("\n\n") { file ->
@@ -65,8 +67,11 @@ class WorkspaceBuildService(
             گزارش تحلیل و متخصصان:
             ${specialistReport.take(MAX_REPORT_CHARS).ifBlank { "گزارش تکمیلی در دسترس نیست." }}
 
-            فایل‌های فعلی پروژه:
+            فایل‌های فعلی پروژه (فایل‌های محرمانه عمداً حذف شده‌اند):
             $workspaceContext
+
+            تعداد فایل‌های حساس که برای حفظ امنیت به مدل ارسال نشده‌اند: $sensitiveFilesExcluded
+            محتوای فایل‌های حساس مانند .env، کلیدهای خصوصی، credentials و پوشه‌های .ssh/.aws هرگز به سرویس مدل ارسال نمی‌شوند.
 
             وظیفه تو:
             - درخواست را به تغییرات واقعی و منسجم فایل‌ها تبدیل کن.
