@@ -258,6 +258,15 @@ class GitHubApiClient {
                         .get().build()
                 )
             } catch (error: Exception) {
+                val detail = error.message.orEmpty()
+                if (detail.contains("403") || detail.contains("Resource not accessible") ||
+                    detail.contains("Insufficient")) {
+                    return@withContext GitHubCheckResult(
+                        GitHubCheckState.NO_WORKFLOW,
+                        "توکن به Actions دسترسی خواندن ندارد؛ مجوز Actions: Read-only را به Fine-grained token اضافه کن.",
+                        publication.pullRequestUrl
+                    )
+                }
                 onStatus("دریافت وضعیت GitHub Actions ناموفق بود؛ دوباره تلاش می‌شود.")
                 delay(5_000L)
                 continue
@@ -299,7 +308,9 @@ class GitHubApiClient {
                 }
                 conclusion == "failure" || conclusion == "cancelled" || conclusion == "timed_out" -> {
                     onStatus("GitHub Actions ناموفق شد؛ در حال دریافت لاگ خطا...")
-                    val log = collectFailureLogs(token, publication.repository, latest.optLong("id"))
+                    val log = runCatching {
+                        collectFailureLogs(token, publication.repository, latest.optLong("id"))
+                    }.getOrElse { "دریافت لاگ شکست ناموفق بود: ${it.message}" }
                     return@withContext GitHubCheckResult(
                         GitHubCheckState.FAILED,
                         "GitHub Actions با نتیجه ${conclusion} پایان یافت.",
