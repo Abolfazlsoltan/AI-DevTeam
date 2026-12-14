@@ -437,7 +437,9 @@ fun AIDevTeamApp() {
                     files = files,
                     title = "Workspace validation: ${project.name}",
                     summary = "ارسال snapshot پروژه برای build و test از طریق Pull Request.",
-                    onStatus = { status -> workspaceBuildMessage = status }
+                    onStatus = { status ->
+                        scope.launch(Dispatchers.Main.immediate) { workspaceBuildMessage = status }
+                    }
                 )
                 remotePublication = publication
                 workspaceBuildMessage = "Pull Request #${publication.pullRequestNumber} ساخته شد؛ منتظر CI هستیم."
@@ -445,7 +447,9 @@ fun AIDevTeamApp() {
                     token = activeToken,
                     publication = publication,
                     timeoutSeconds = 300L,
-                    onStatus = { status -> workspaceBuildMessage = status }
+                    onStatus = { status ->
+                        scope.launch(Dispatchers.Main.immediate) { workspaceBuildMessage = status }
+                    }
                 )
                 remoteCheckResult = check
                 workspaceBuildError = check.state == GitHubCheckState.FAILED
