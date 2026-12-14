@@ -63,6 +63,9 @@ import com.aidevteam.workspace.WorkspaceFile
 import com.aidevteam.workspace.WorkspacePolicy
 import com.aidevteam.workspace.WorkspaceProject
 import com.aidevteam.workspace.WorkspaceStore
+import com.aidevteam.github.GitHubPublication
+import com.aidevteam.github.GitHubCheckResult
+import com.aidevteam.github.GitHubCheckState
 import com.aidevteam.workspace.WorkspaceValidator
 import com.aidevteam.workspace.WorkspaceValidationReport
 import com.aidevteam.workspace.ValidationSeverity
@@ -79,6 +82,14 @@ fun WorkspaceScreen(
     onBuild: (WorkspaceProject, String) -> Unit,
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
+    githubConnected: Boolean,
+    githubRepository: String,
+    remotePublishing: Boolean,
+    remotePublication: GitHubPublication?,
+    remoteCheckResult: GitHubCheckResult?,
+    onPublishToGitHub: (WorkspaceProject) -> Unit,
+    onOpenRemoteLink: (String) -> Unit,
+    onRequestRemoteFix: (WorkspaceProject) -> Unit,
     onExportProject: (WorkspaceProject) -> Unit,
     onImportProject: (WorkspaceProject) -> Unit
 ) {
@@ -413,6 +424,99 @@ fun WorkspaceScreen(
                         onApprove = { onApprove(batchToReview.id) },
                         onReject = { onReject(batchToReview.id) }
                     )
+                }
+            }
+
+            item {
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("اعتبارسنجی واقعی در GitHub", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("انتشار روی شاخه جدا و ساخت Pull Request", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(
+                            "فایل‌های غیرحساس پروژه در یک شاخه جدید منتشر می‌شوند. اگر مخزن workflow داشته باشد، نتیجه build/test از GitHub Actions دریافت می‌شود؛ شاخه اصلی خودکار تغییر نمی‌کند.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp
+                        )
+                        Button(
+                            onClick = { onPublishToGitHub(currentProject) },
+                            enabled = githubConnected && githubRepository.isNotBlank() && !remotePublishing && files.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (remotePublishing) {
+                                CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("در حال انتشار و اجرای CI...")
+                            } else {
+                                Icon(Icons.Default.RocketLaunch, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("انتشار شاخه و اجرای CI")
+                            }
+                        }
+                        if (!githubConnected) {
+                            Text(
+                                "برای استفاده، GitHub را در تنظیمات متصل کن و دسترسی مخزن مقصد را بده.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (githubRepository.isBlank()) {
+                            Text(
+                                "نام مخزن مقصد را در تنظیمات با قالب owner/repository وارد کن.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text("مخزن مقصد: $githubRepository", fontSize = 10.sp, color = MaterialTheme.colorScheme.secondary)
+                        }
+                        remotePublication?.let { publication ->
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                            Text(
+                                "Pull Request #${publication.pullRequestNumber} · ${publication.branch}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(
+                                onClick = { onOpenRemoteLink(publication.pullRequestUrl) },
+                                modifier = Modifier.align(Alignment.End)
+                            ) { Text("باز کردن Pull Request") }
+                        }
+                        remoteCheckResult?.let { result ->
+                            val tint = when (result.state) {
+                                GitHubCheckState.PASSED -> MaterialTheme.colorScheme.secondary
+                                GitHubCheckState.FAILED -> MaterialTheme.colorScheme.error
+                                GitHubCheckState.NO_WORKFLOW, GitHubCheckState.TIMED_OUT -> MaterialTheme.colorScheme.primary
+                            }
+                            Text(result.message, fontSize = 11.sp, color = tint, lineHeight = 18.sp)
+                            result.runUrl?.let { url ->
+                                TextButton(
+                                    onClick = { onOpenRemoteLink(url) },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) { Text("مشاهده نتیجه GitHub Actions") }
+                            }
+                            if (result.state == GitHubCheckState.FAILED) {
+                                Text(
+                                    result.failureLog.take(2_500).ifBlank { "لاگ متنی قابل استخراج نبود؛ گزارش کامل را در GitHub ببین." },
+                                    fontSize = 9.sp,
+                                    lineHeight = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 12,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                OutlinedButton(
+                                    onClick = { onRequestRemoteFix(currentProject) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("ارسال خطا به تیم برای پیشنهاد اصلاح")
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else {
