@@ -118,6 +118,9 @@ import com.aidevteam.offline.LocalModelCatalog
 import com.aidevteam.offline.LocalModelDownloader
 import com.aidevteam.offline.LocalModelRuntimeHolder
 import com.aidevteam.offline.ModelDownloadProgress
+import com.aidevteam.update.AppUpdateInfo
+import com.aidevteam.update.AppUpdateManager
+import com.aidevteam.update.AppUpdateInstallResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -140,6 +143,53 @@ fun AIDevTeamApp() {
     val localDownloader = remember { LocalModelDownloader(context) }
     val client = remember { HuggingFaceClient() }
     val scope = rememberCoroutineScope()
+    val appUpdateManager = remember(context) { AppUpdateManager(context) }
+    var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var appUpdateStatus by remember { mutableStateOf("در حال آماده‌سازی بررسی نسخه...") }
+    var appUpdateBusy by remember { mutableStateOf(false) }
+
+    fun checkForAppUpdate() {
+        if (appUpdateBusy) return
+        scope.launch {
+            appUpdateBusy = true
+            appUpdateStatus = "در حال بررسی نسخه منتشرشده..."
+            try {
+                appUpdateInfo = appUpdateManager.checkForUpdate()
+                appUpdateStatus = if (appUpdateInfo == null) {
+                    "برنامه به‌روز است؛ نسخه فعلی آخرین نسخه منتشرشده است."
+                } else {
+                    "نسخه جدید ${appUpdateInfo?.latestVersion} آماده دریافت است."
+                }
+            } catch (error: Exception) {
+                appUpdateStatus = error.message ?: "بررسی نسخه جدید انجام نشد؛ اتصال اینترنت را بررسی کن."
+            } finally {
+                appUpdateBusy = false
+            }
+        }
+    }
+
+    fun installAppUpdate() {
+        val available = appUpdateInfo ?: return
+        if (appUpdateBusy) return
+        scope.launch {
+            appUpdateBusy = true
+            appUpdateStatus = "در حال دریافت و بررسی فایل نصب..."
+            try {
+                when (appUpdateManager.downloadAndInstall(available.sha256)) {
+                    AppUpdateInstallResult.PERMISSION_REQUIRED -> {
+                        appUpdateStatus = "اجازه نصب برای AI DevTeam باز شد. پس از فعال‌سازی، به برنامه برگرد و دوباره «دانلود و نصب» را بزن."
+                    }
+                    AppUpdateInstallResult.INSTALLER_OPENED -> {
+                        appUpdateStatus = "نسخه دریافت و اعتبارسنجی شد؛ تأیید نهایی را در پنجره نصب اندروید انجام بده."
+                    }
+                }
+            } catch (error: Exception) {
+                appUpdateStatus = error.message ?: "دریافت یا نصب نسخه جدید ناموفق بود."
+            } finally {
+                appUpdateBusy = false
+            }
+        }
+    }
 
     var activeTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     var token by remember { mutableStateOf(tokenStore.read()) }
@@ -253,6 +303,10 @@ fun AIDevTeamApp() {
                 }
             }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        checkForAppUpdate()
     }
 
     LaunchedEffect(gitHubToken) {
@@ -853,6 +907,11 @@ fun AIDevTeamApp() {
                     }
                 )
                 AppTab.SETTINGS -> SettingsScreen(
+                    appUpdateInfo = appUpdateInfo,
+                    appUpdateStatus = appUpdateStatus,
+                    appUpdateBusy = appUpdateBusy,
+                    onCheckForAppUpdate = ::checkForAppUpdate,
+                    onInstallAppUpdate = ::installAppUpdate,
                     username = hfUser?.username,
                     clientId = clientId,
                     onClientIdChange = { clientId = it },
@@ -1387,6 +1446,11 @@ private fun ModelsScreen(
 
 @Composable
 private fun SettingsScreen(
+    appUpdateInfo: AppUpdateInfo?,
+    appUpdateStatus: String,
+    appUpdateBusy: Boolean,
+    onCheckForAppUpdate: () -> Unit,
+    onInstallAppUpdate: () -> Unit,
     username: String?,
     clientId: String,
     onClientIdChange: (String) -> Unit,
@@ -1420,6 +1484,15 @@ private fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item { ScreenHeading("تنظیمات", "اتصال امن سرویس‌ها و کنترل اجرای تیم") }
+        item {
+            AppUpdateCard(
+                updateInfo = appUpdateInfo,
+                status = appUpdateStatus,
+                busy = appUpdateBusy,
+                onCheck = onCheckForAppUpdate,
+                onInstall = onInstallAppUpdate
+            )
+        }
         item {
             Card(shape = RoundedCornerShape(21.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -1574,6 +1647,69 @@ private fun SettingsScreen(
                     Text("توکن در فضای خصوصی برنامه و با کلید AES در Android Keystore رمزگذاری می‌شود. کلید یا توکن داخل کد منبع قرار نمی‌گیرد. متن درخواست‌ها برای اجرای مدل به سرویس‌دهنده انتخاب‌شده ارسال می‌شود.", fontSize = 11.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun AppUpdateCard(
+    updateInfo: AppUpdateInfo?,
+    status: String,
+    busy: Boolean,
+    onCheck: () -> Unit,
+    onInstall: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(21.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(9.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("به‌روزرسانی برنامه", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        updateInfo?.let { "نسخه جدید ${it.latestVersion}" } ?: "بررسی خودکار و دستی نسخه‌ها",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (busy) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
+                else if (updateInfo != null) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+            }
+            Text(status, fontSize = 11.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (updateInfo != null && updateInfo.releaseNotes.isNotBlank()) {
+                Text("تغییرات نسخه: ${updateInfo.releaseNotes}", fontSize = 11.sp, lineHeight = 18.sp)
+            }
+            if (updateInfo != null) {
+                Button(
+                    onClick = onInstall,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("دانلود و نصب نسخه جدید")
+                }
+            }
+            OutlinedButton(
+                onClick = onCheck,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("بررسی دوباره نسخه")
+            }
+            Text(
+                "برای به‌روزرسانی، برنامه را حذف نکن. نصب‌کننده اندروید نسخه جدید را روی نسخه فعلی جایگزین می‌کند و اطلاعات و پروژه‌های ذخیره‌شده را نگه می‌دارد. تأیید نهایی نصب طبق امنیت اندروید با خودت است.",
+                fontSize = 10.sp,
+                lineHeight = 17.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
