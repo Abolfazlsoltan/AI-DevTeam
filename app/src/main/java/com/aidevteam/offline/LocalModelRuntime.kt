@@ -87,6 +87,7 @@ class LocalModelRuntime(context: Context) {
     suspend fun activeBackend(): String? = withContext(dispatcher) { backendLabel }
 
     private fun ensureEngine(modelFile: File) {
+        LocalModelCatalog.requireInferenceMemory(appContext)
         val absolutePath = modelFile.absolutePath
         if (engine != null && loadedPath == absolutePath) return
 
