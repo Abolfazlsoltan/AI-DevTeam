@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,6 +26,13 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 data class GitHubUser(val login: String, val name: String? = null)
+data class GitHubDeviceAuthorization(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUri: String,
+    val intervalSeconds: Long,
+    val expiresInSeconds: Long
+)
 data class GitHubRepositoryInfo(
     val fullName: String,
     val defaultBranch: String,
@@ -64,6 +72,84 @@ class GitHubApiClient {
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    suspend fun beginDeviceAuthorization(clientId: String): GitHubDeviceAuthorization = withContext(Dispatchers.IO) {
+        require(clientId.isNotBlank()) { "اتصال GitHub برای این نسخه فعال نشده است." }
+        val body = FormBody.Builder()
+            .add("client_id", clientId.trim())
+            .add("scope", "repo")
+            .build()
+        val request = Request.Builder()
+            .url("https://github.com/login/device/code")
+            .post(body)
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        val json = executeOAuthJson(request)
+        GitHubDeviceAuthorization(
+            deviceCode = json.getString("device_code"),
+            userCode = json.getString("user_code"),
+            verificationUri = json.optString("verification_uri", "https://github.com/login/device"),
+            intervalSeconds = json.optLong("interval", 5L).coerceAtLeast(2L),
+            expiresInSeconds = json.optLong("expires_in", 900L).coerceAtLeast(60L)
+        )
+    }
+
+    suspend fun waitForDeviceToken(clientId: String, authorization: GitHubDeviceAuthorization): String {
+        val deadline = System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L
+        var interval = authorization.intervalSeconds
+        while (System.currentTimeMillis() < deadline) {
+            delay(interval * 1_000L)
+            val body = FormBody.Builder()
+                .add("client_id", clientId.trim())
+                .add("device_code", authorization.deviceCode)
+                .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+                .build()
+            val request = Request.Builder()
+                .url("https://github.com/login/oauth/access_token")
+                .post(body)
+                .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
+                .build()
+            val response = withContext(Dispatchers.IO) {
+                http.newCall(request).execute().use { result ->
+                    Triple(result.code, result.isSuccessful, result.body?.string().orEmpty())
+                }
+            }
+            val json = runCatching { JSONObject(response.third) }.getOrNull()
+            if (response.second && json?.optString("access_token").orEmpty().isNotBlank()) {
+                return json!!.getString("access_token")
+            }
+            when (json?.optString("error").orEmpty()) {
+                "authorization_pending" -> Unit
+                "slow_down" -> interval += 5L
+                "access_denied" -> throw IOException("درخواست اتصال GitHub رد شد.")
+                "expired_token" -> throw IOException("کد اتصال GitHub منقضی شد؛ دوباره تلاش کن.")
+                else -> {
+                    val description = json?.optString("error_description").orEmpty()
+                    if (!response.second) {
+                        throw IOException(description.ifBlank { "اتصال GitHub ناموفق بود (HTTP ${response.first})." })
+                    }
+                }
+            }
+        }
+        throw IOException("زمان مجاز اتصال GitHub تمام شد؛ دوباره تلاش کن.")
+    }
+
+    private fun executeOAuthJson(request: Request): JSONObject {
+        http.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            if (!response.isSuccessful || json == null || json.has("error")) {
+                val detail = json?.optString("error_description")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: json?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "HTTP ${response.code}"
+                throw IOException("GitHub OAuth: $detail")
+            }
+            return json
+        }
+    }
 
     suspend fun whoAmI(token: String): GitHubUser = withContext(Dispatchers.IO) {
         val json = executeJson(
