@@ -1,8 +1,21 @@
 package com.aidevteam.offline
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.StatFs
 import java.io.File
+
+data class DeviceMemoryStatus(
+    val totalBytes: Long,
+    val availableBytes: Long,
+    val lowMemory: Boolean,
+    val suggestedMinimumAvailableBytes: Long
+) {
+    val canAttemptInference: Boolean
+        get() = totalBytes >= 4L * 1024L * 1024L * 1024L &&
+            availableBytes >= suggestedMinimumAvailableBytes &&
+            !lowMemory
+}
 
 data class LocalModelDescriptor(
     val id: String,
@@ -49,6 +62,31 @@ object LocalModelCatalog {
     fun availableBytes(context: Context): Long =
         StatFs(context.applicationContext.filesDir.absolutePath).availableBytes
 
+    fun memoryStatus(context: Context): DeviceMemoryStatus {
+        val manager = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        return DeviceMemoryStatus(
+            totalBytes = info.totalMem,
+            availableBytes = info.availMem,
+            lowMemory = info.lowMemory,
+            suggestedMinimumAvailableBytes = MIN_AVAILABLE_RAM_FOR_INFERENCE
+        )
+    }
+
+    fun requireInferenceMemory(context: Context) {
+        val status = memoryStatus(context)
+        require(status.canAttemptInference) {
+            buildString {
+                append("حافظه RAM برای تلاش ایمن جهت اجرای این مدل کافی نیست. ")
+                append("RAM کل: ").append(formatBytes(status.totalBytes)).append("، ")
+                append("RAM آزاد فعلی: ").append(formatBytes(status.availableBytes)).append("، ")
+                append("حداقل RAM آزاد پیشنهادی: ").append(formatBytes(status.suggestedMinimumAvailableBytes)).append(". ")
+                append("فایل مدل را می‌توان نگه داشت؛ برنامه برای جلوگیری از فشار حافظه، فعلاً اجرای محلی را شروع نمی‌کند.")
+            }
+        }
+    }
+
     fun requireSpace(context: Context, model: LocalModelDescriptor = qwen3Small) {
         val required = model.expectedBytes + 160L * 1024L * 1024L
         val available = availableBytes(context)
@@ -56,6 +94,8 @@ object LocalModelCatalog {
             "فضای خالی کافی نیست. حداقل ${formatBytes(required)} لازم است؛ فضای خالی فعلی ${formatBytes(available)} است."
         }
     }
+
+    private const val MIN_AVAILABLE_RAM_FOR_INFERENCE = 2300L * 1024L * 1024L
 
     fun formatBytes(bytes: Long): String {
         val mib = bytes / (1024.0 * 1024.0)
