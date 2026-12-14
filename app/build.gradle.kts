@@ -46,10 +46,6 @@ android {
         buildConfig = true
     }
 
-    defaultConfig {
-        buildConfigField("String", "HUGGINGFACE_OAUTH_CLIENT_ID", "\"$hfOAuthClientId\"")
-        buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
-    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
