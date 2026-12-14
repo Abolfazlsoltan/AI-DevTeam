@@ -6,6 +6,9 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -14,7 +17,8 @@ data class WorkspaceArchiveResult(
     val fileCount: Int,
     val totalBytes: Long,
     val changeBatch: ChangeBatch? = null,
-    val changeBatches: List<ChangeBatch> = emptyList()
+    val changeBatches: List<ChangeBatch> = emptyList(),
+    val skippedSensitiveFiles: Int = 0
 )
 
 /**
@@ -30,11 +34,13 @@ class WorkspaceArchiveService(
     fun exportProject(projectId: String, destination: Uri): WorkspaceArchiveResult {
         val project = store.listProjects().firstOrNull { it.id == projectId }
             ?: throw IOException("پروژه برای خروجی گرفتن پیدا نشد.")
-        val files = store.listFiles(projectId)
-        require(files.size <= WorkspacePolicy.MAX_FILES_PER_PROJECT) {
+        val allFiles = store.listFiles(projectId)
+        require(allFiles.size <= WorkspacePolicy.MAX_FILES_PER_PROJECT) {
             "تعداد فایل‌های پروژه بیش از سقف مجاز است."
         }
-        val totalBytes = WorkspacePolicy.calculateProjectBytes(files).toLong()
+        val safeFiles = allFiles.filterNot { WorkspacePolicy.isSensitivePath(it.path) }
+        val skippedSensitive = allFiles.size - safeFiles.size
+        val totalBytes = WorkspacePolicy.calculateProjectBytes(safeFiles).toLong()
         require(totalBytes <= WorkspacePolicy.MAX_PROJECT_BYTES) {
             "حجم پروژه بیش از سقف مجاز است."
         }
@@ -42,7 +48,7 @@ class WorkspaceArchiveService(
             ?: throw IOException("فایل مقصد برای نوشتن باز نشد.")
 
         ZipOutputStream(BufferedOutputStream(output)).use { zip ->
-            files.sortedBy { it.path }.forEach { file ->
+            safeFiles.sortedBy { it.path }.forEach { file ->
                 val path = WorkspacePolicy.validatePath(file.path)
                 val entry = ZipEntry(path).apply { time = file.updatedAt }
                 zip.putNextEntry(entry)
@@ -51,7 +57,11 @@ class WorkspaceArchiveService(
             }
             zip.finish()
         }
-        return WorkspaceArchiveResult(files.size, totalBytes)
+        return WorkspaceArchiveResult(
+            fileCount = safeFiles.size,
+            totalBytes = totalBytes,
+            skippedSensitiveFiles = skippedSensitive
+        )
     }
 
     fun importProject(projectId: String, source: Uri): WorkspaceArchiveResult {
@@ -81,6 +91,9 @@ class WorkspaceArchiveService(
                     } catch (error: IllegalArgumentException) {
                         throw IOException("مسیر نامعتبر در ZIP: ${entry.name}", error)
                     }
+                    if (WorkspacePolicy.isSensitivePath(path)) {
+                        throw IOException("آرشیو شامل فایل محرمانه است و وارد کردن آن مجاز نیست: $path")
+                    }
                     if (!seen.add(path)) throw IOException("ZIP یک مسیر تکراری دارد: $path")
 
                     val bytes = readBoundedEntry(zip, WorkspacePolicy.MAX_FILE_BYTES)
@@ -92,7 +105,15 @@ class WorkspaceArchiveService(
                         throw IOException("فایل دودویی در ZIP پشتیبانی نمی‌شود: $path")
                     }
 
-                    val content = String(bytes, Charsets.UTF_8)
+                    val content = try {
+                        StandardCharsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes))
+                            .toString()
+                    } catch (error: Exception) {
+                        throw IOException("فایل UTF-8 معتبر نیست: $path", error)
+                    }
                     val operation = if (path in current) FileOperation.UPDATE else FileOperation.CREATE
                     changes += ProposedFileChange(
                         path = path,
