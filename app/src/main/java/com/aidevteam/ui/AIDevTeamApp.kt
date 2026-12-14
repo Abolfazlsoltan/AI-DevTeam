@@ -3,6 +3,8 @@ package com.aidevteam.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -105,6 +107,7 @@ import com.aidevteam.workspace.WorkspaceBuildService
 import com.aidevteam.workspace.WorkspacePolicy
 import com.aidevteam.workspace.WorkspaceProject
 import com.aidevteam.workspace.WorkspaceStore
+import com.aidevteam.workspace.WorkspaceArchiveService
 import com.aidevteam.offline.LocalModelCatalog
 import com.aidevteam.offline.LocalModelDownloader
 import com.aidevteam.offline.LocalModelRuntimeHolder
@@ -112,6 +115,7 @@ import com.aidevteam.offline.ModelDownloadProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class AppTab(val title: String) {
     HOME("خانه"), WORKSPACE("فضای کار"), TEAM("تیم"), MODELS("مدل‌ها"), SETTINGS("تنظیمات")
@@ -166,6 +170,65 @@ fun AIDevTeamApp() {
     var workspaceBuildError by remember { mutableStateOf(false) }
     var workspacePendingBatch by remember { mutableStateOf<ChangeBatch?>(null) }
     var workspaceReloadKey by remember { mutableIntStateOf(0) }
+    var archiveProjectId by rememberSaveable { mutableStateOf("") }
+    val archiveService = remember { WorkspaceArchiveService(context, workspaceStore) }
+
+    val exportArchiveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val projectId = archiveProjectId
+        if (uri != null && projectId.isNotBlank()) {
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        archiveService.exportProject(projectId, uri)
+                    }
+                    workspaceBuildMessage = "${result.fileCount} فایل در آرشیو ZIP ذخیره شد (${LocalModelCatalog.formatBytes(result.totalBytes)})."
+                    workspaceBuildError = false
+                } catch (error: Exception) {
+                    workspaceBuildMessage = error.message ?: "خروجی گرفتن از پروژه ناموفق بود."
+                    workspaceBuildError = true
+                }
+            }
+        }
+    }
+
+    val importArchiveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val projectId = archiveProjectId
+        if (uri != null && projectId.isNotBlank()) {
+            scope.launch {
+                try {
+                    workspaceBuildMessage = "در حال بررسی آرشیو و مسیر فایل‌ها..."
+                    workspaceBuildError = false
+                    val result = withContext(Dispatchers.IO) {
+                        archiveService.importProject(projectId, uri)
+                    }
+                    var appliedFiles = 0
+                    result.changeBatches.forEach { batch ->
+                        val needsReview = batch.status == ChangeBatchStatus.BLOCKED ||
+                            WorkspacePolicy.requiresApproval(batch.changes)
+                        if (!needsReview) {
+                            appliedFiles += workspaceStore.applyBatch(batch.id, approved = false).changes.size
+                        }
+                    }
+                    workspacePendingBatch = workspaceStore.pendingBatches(projectId).firstOrNull()
+                    workspaceReloadKey++
+                    workspaceBuildMessage = buildString {
+                        append("${result.fileCount} فایل از ZIP خوانده شد. ")
+                        if (appliedFiles > 0) append("${appliedFiles} تغییر کم‌ریسک اعمال شد. ")
+                        if (workspacePendingBatch != null) append("بسته‌های مهم/محرمانه برای بررسی در صف هستند.")
+                        else append("همه تغییرات قابل‌اعمال ذخیره شدند.")
+                    }
+                    workspaceBuildError = false
+                } catch (error: Exception) {
+                    workspaceBuildMessage = error.message ?: "وارد کردن آرشیو پروژه ناموفق بود."
+                    workspaceBuildError = true
+                }
+            }
+        }
+    }
 
     LaunchedEffect(token) {
         if (token.isNullOrBlank()) {
@@ -415,8 +478,9 @@ fun AIDevTeamApp() {
 
     fun approveWorkspaceBatch(batchId: String) {
         try {
+            val ownerProjectId = workspaceStore.getBatch(batchId)?.projectId
             val applied = workspaceStore.applyBatch(batchId, approved = true)
-            workspacePendingBatch = null
+            workspacePendingBatch = ownerProjectId?.let { workspaceStore.pendingBatches(it).firstOrNull() }
             workspaceReloadKey++
             workspaceBuildMessage = "${applied.changes.size} تغییر مهم با تأیید تو اعمال شد."
             workspaceBuildError = false
@@ -428,8 +492,10 @@ fun AIDevTeamApp() {
 
     fun rejectWorkspaceBatch(batchId: String) {
         try {
+            val ownerProjectId = workspaceStore.getBatch(batchId)?.projectId
             workspaceStore.rejectBatch(batchId)
-            workspacePendingBatch = null
+            workspacePendingBatch = ownerProjectId?.let { workspaceStore.pendingBatches(it).firstOrNull() }
+            workspaceReloadKey++
             workspaceBuildMessage = "پیشنهاد رد شد و هیچ فایلی تغییر نکرد."
             workspaceBuildError = false
         } catch (error: Exception) {
@@ -555,7 +621,18 @@ fun AIDevTeamApp() {
                     reloadKey = workspaceReloadKey,
                     onBuild = ::startWorkspaceBuild,
                     onApprove = ::approveWorkspaceBatch,
-                    onReject = ::rejectWorkspaceBatch
+                    onReject = ::rejectWorkspaceBatch,
+                    onExportProject = { project ->
+                        archiveProjectId = project.id
+                        val safeName = project.name.replace("/", "_").replace("\\", "_")
+                        exportArchiveLauncher.launch("${safeName}.zip")
+                    },
+                    onImportProject = { project ->
+                        archiveProjectId = project.id
+                        importArchiveLauncher.launch(
+                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                        )
+                    }
                 )
                 AppTab.TEAM -> TeamScreen(
                     roles = SpecialistRegistry.all,
