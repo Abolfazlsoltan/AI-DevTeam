@@ -16,10 +16,8 @@ class WorkspaceStore(context: Context) {
     private val appContext = context.applicationContext
     private val legacyPrefs = appContext.getSharedPreferences("workspace_database", Context.MODE_PRIVATE)
     private val workspaceDirectory = File(appContext.filesDir, "workspace").apply { mkdirs() }
-    private val legacyDatabaseFile = File(workspaceDirectory, "workspace-database.json")
-    private val legacyAtomicDatabase = AtomicFile(legacyDatabaseFile)
-    private val encryptedDatabaseFile = File(workspaceDirectory, "workspace-database.enc")
-    private val atomicDatabase = AtomicFile(encryptedDatabaseFile)
+    private val legacyAtomicDatabase = AtomicFile(File(workspaceDirectory, "workspace-database.json"))
+    private val atomicDatabase = AtomicFile(File(workspaceDirectory, "workspace-database.enc"))
     private val crypto = WorkspaceCrypto()
     private val lock = Any()
 
@@ -321,13 +319,11 @@ class WorkspaceStore(context: Context) {
     }
 
     private fun load(): JSONObject {
-        if (encryptedDatabaseFile.exists()) {
-            val envelope = try {
-                atomicDatabase.openRead().use { it.readBytes() }
-            } catch (error: Exception) {
-                throw IOException("فایل پایگاه رمزگذاری‌شده فضای کاری قابل خواندن نیست؛ داده اصلی حفظ شد.", error)
-            }
-            val stored = crypto.decrypt(envelope).toString(Charsets.UTF_8)
+        // AtomicFile.openRead() restores its .bak file when a process was
+        // interrupted between startWrite() and finishWrite().
+        val encryptedEnvelope = readAtomicSnapshot(atomicDatabase, "رمزگذاری‌شده")
+        if (encryptedEnvelope != null) {
+            val stored = crypto.decrypt(encryptedEnvelope).toString(Charsets.UTF_8)
             val root = try {
                 JSONObject(stored)
             } catch (error: Exception) {
@@ -340,12 +336,9 @@ class WorkspaceStore(context: Context) {
         }
 
         // One-time migration from the earlier plaintext AtomicFile store.
-        if (legacyDatabaseFile.exists()) {
-            val legacyText = try {
-                legacyAtomicDatabase.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } catch (error: Exception) {
-                throw IOException("نسخه قبلی فضای کاری قابل خواندن نیست؛ داده اصلی حذف نشد.", error)
-            }
+        val legacyEnvelope = readAtomicSnapshot(legacyAtomicDatabase, "قدیمی")
+        if (legacyEnvelope != null) {
+            val legacyText = legacyEnvelope.toString(Charsets.UTF_8)
             val root = try {
                 JSONObject(legacyText)
             } catch (error: Exception) {
@@ -373,6 +366,16 @@ class WorkspaceStore(context: Context) {
             return root
         }
         return JSONObject().put("schemaVersion", STORAGE_SCHEMA_VERSION)
+    }
+
+    private fun readAtomicSnapshot(file: AtomicFile, label: String): ByteArray? {
+        return try {
+            file.openRead().use { it.readBytes() }
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (error: Exception) {
+            throw IOException("فایل پایگاه فضای کاری ($label) قابل خواندن نیست؛ داده اصلی حفظ شد.", error)
+        }
     }
 
     private fun persist(root: JSONObject) {
