@@ -1203,6 +1203,7 @@ private fun ModelsScreen(
     onReleaseLocalModel: () -> Unit,
     onToggleLocalModel: () -> Unit
 ) {
+    val memoryStatus = LocalModelCatalog.memoryStatus(LocalContext.current)
     val availableModels = buildList {
         addAll(models)
         if (localModelInstalled) {
@@ -1274,6 +1275,19 @@ private fun ModelsScreen(
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        "RAM آزاد فعلی: ${LocalModelCatalog.formatBytes(memoryStatus.availableBytes)} از ${LocalModelCatalog.formatBytes(memoryStatus.totalBytes)}",
+                        fontSize = 10.sp,
+                        color = if (memoryStatus.canAttemptInference) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                    )
+                    if (!memoryStatus.canAttemptInference) {
+                        Text(
+                            "فعلاً اجرای مدل به‌دلیل RAM آزاد کم یا وضعیت هشدار حافظه متوقف خواهد شد؛ فایل مدل حذف نمی‌شود.",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            lineHeight = 16.sp
+                        )
+                    }
                     if (localModelDownloading) {
                         LinearProgressIndicator(
                             progress = { localModelProgress },
