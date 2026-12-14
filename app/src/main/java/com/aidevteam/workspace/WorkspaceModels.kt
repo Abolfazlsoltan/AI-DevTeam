@@ -57,9 +57,30 @@ object WorkspacePolicy {
     const val MAX_REVISIONS_PER_FILE = 12
 
     private val secretNames = setOf(
-        ".env", ".env.local", ".env.production", "local.properties",
-        "secrets.properties", "credentials.json", "id_rsa", "id_ed25519"
+        "local.properties", "secrets.properties", "credentials.json",
+        "service-account.json", "service-account-key.json", "auth.json",
+        ".npmrc", ".pypirc", ".netrc", "netrc", "id_rsa", "id_ed25519",
+        "id_ecdsa", "id_ed25519_sk", "id_rsa_sk", "secrets.yaml",
+        "secrets.yml", "secrets.json", "vault-token"
     )
+
+    /**
+     * Sensitive local files stay local: never send them to a model or include them
+     * in project archives. Users can still keep/edit them inside the app sandbox.
+     */
+    fun isSensitivePath(rawPath: String): Boolean {
+        val normalized = runCatching { validatePath(rawPath) }.getOrDefault(rawPath.replace('\\', '/'))
+        val segments = normalized.split('/').map { it.lowercase() }
+        val fileName = segments.lastOrNull().orEmpty()
+        val sensitiveDirectories = setOf(".ssh", ".aws", ".azure", ".gnupg", ".secrets")
+        if (segments.any { it in sensitiveDirectories }) return true
+        if (fileName in secretNames) return true
+        if (fileName == ".env" || fileName.startsWith(".env.")) return true
+        if (fileName.endsWith(".jks") || fileName.endsWith(".keystore")) return true
+        if (fileName.endsWith(".pem") || fileName.endsWith(".p12") || fileName.endsWith(".pfx")) return true
+        if (fileName.endsWith(".key") || fileName.endsWith(".mobileprovision")) return true
+        return false
+    }
 
     fun validatePath(rawPath: String): String {
         val path = rawPath.trim().replace('\\', '/')
@@ -82,15 +103,7 @@ object WorkspacePolicy {
         val fileName = path.substringAfterLast('/').lowercase()
         val lowerPath = path.lowercase()
 
-        if (
-            fileName in secretNames ||
-            fileName.endsWith(".jks") ||
-            fileName.endsWith(".keystore") ||
-            fileName.endsWith(".pem") ||
-            fileName.endsWith(".p12") ||
-            fileName.endsWith(".pfx") ||
-            fileName.endsWith(".mobileprovision")
-        ) return ReviewRisk.CRITICAL
+        if (isSensitivePath(path)) return ReviewRisk.CRITICAL
 
         if (change.operation == FileOperation.DELETE) return ReviewRisk.HIGH
         if (
