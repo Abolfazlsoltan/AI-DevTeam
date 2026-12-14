@@ -16,8 +16,24 @@ android {
         applicationId = "com.aidevteam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("APP_VERSION_CODE") ?: "1").toInt()
+        versionName = System.getenv("APP_VERSION_NAME") ?: "0.1.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("AI_DEVTEAM_KEYSTORE_PATH") ?: "missing-release-key.jks")
+            storePassword = System.getenv("AI_DEVTEAM_KEYSTORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("AI_DEVTEAM_KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("AI_DEVTEAM_KEY_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
     }
 
     buildFeatures {
