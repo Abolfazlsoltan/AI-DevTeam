@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
@@ -66,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,10 +97,16 @@ import com.aidevteam.domain.AgentProgress
 import com.aidevteam.domain.AgentRole
 import com.aidevteam.domain.AgentStatus
 import com.aidevteam.domain.SpecialistRegistry
+import com.aidevteam.workspace.ChangeBatch
+import com.aidevteam.workspace.ChangeBatchStatus
+import com.aidevteam.workspace.WorkspaceBuildService
+import com.aidevteam.workspace.WorkspacePolicy
+import com.aidevteam.workspace.WorkspaceProject
+import com.aidevteam.workspace.WorkspaceStore
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val title: String) {
-    HOME("پروژه‌ها"), TEAM("تیم"), MODELS("مدل‌ها"), SETTINGS("تنظیمات")
+    HOME("خانه"), WORKSPACE("فضای کار"), TEAM("تیم"), MODELS("مدل‌ها"), SETTINGS("تنظیمات")
 }
 
 @Composable
@@ -107,6 +115,7 @@ fun AIDevTeamApp() {
     val preferences = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
     val tokenStore = remember { SecureTokenStore(context) }
     val promptStore = remember { AgentPromptStore(context) }
+    val workspaceStore = remember { WorkspaceStore(context) }
     val client = remember { HuggingFaceClient() }
     val scope = rememberCoroutineScope()
 
@@ -136,6 +145,11 @@ fun AIDevTeamApp() {
     var finalReport by remember { mutableStateOf("") }
     var runError by remember { mutableStateOf("") }
     val progress = remember { mutableStateMapOf<String, AgentProgress>() }
+    var workspaceBuildRunning by remember { mutableStateOf(false) }
+    var workspaceBuildMessage by remember { mutableStateOf("") }
+    var workspaceBuildError by remember { mutableStateOf(false) }
+    var workspacePendingBatch by remember { mutableStateOf<ChangeBatch?>(null) }
+    var workspaceReloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(token) {
         if (token.isNullOrBlank()) {
@@ -279,6 +293,117 @@ fun AIDevTeamApp() {
         }
     }
 
+    fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
+        val activeToken = token
+        if (activeToken.isNullOrBlank()) {
+            workspaceBuildMessage = "ابتدا Hugging Face را متصل کنید."
+            workspaceBuildError = true
+            activeTab = AppTab.SETTINGS
+            return
+        }
+        val modelPool = selectedModels.toList()
+        if (modelPool.isEmpty()) {
+            workspaceBuildMessage = "ابتدا دست‌کم یک مدل انتخاب کنید."
+            workspaceBuildError = true
+            activeTab = AppTab.MODELS
+            return
+        }
+        if (request.isBlank()) {
+            workspaceBuildMessage = "درخواست ساخت خالی است."
+            workspaceBuildError = true
+            return
+        }
+        scope.launch {
+            workspaceBuildRunning = true
+            workspaceBuildMessage = "مدیر پروژه در حال انتخاب متخصصان است..."
+            workspaceBuildError = false
+            workspacePendingBatch = null
+            progress.clear()
+            try {
+                val report = AgentOrchestrator(client).runProject(
+                    request = request,
+                    token = activeToken,
+                    modelPool = modelPool,
+                    parallelism = parallelism.toInt(),
+                    promptOverrides = prompts,
+                    onProgress = { update ->
+                        progress[update.role.id] = update
+                        workspaceBuildMessage = when (update.status) {
+                            AgentStatus.RUNNING -> "در حال کار: ${update.role.title}"
+                            AgentStatus.COMPLETED -> "تکمیل: ${update.role.title}"
+                            AgentStatus.FAILED -> "خطا در متخصص: ${update.role.title}"
+                            AgentStatus.QUEUED -> "در صف: ${update.role.title}"
+                        }
+                    }
+                )
+                val specialistContext = buildString {
+                    append(report.finalReport)
+                    report.agents.filter { it.status == AgentStatus.COMPLETED }.forEach { agent ->
+                        append("\n\n## ")
+                        append(agent.role.title)
+                        append("\n")
+                        append(agent.output.take(4_000))
+                    }
+                }
+                val result = WorkspaceBuildService(client, workspaceStore).proposeChanges(
+                    projectId = project.id,
+                    request = request,
+                    token = activeToken,
+                    modelId = modelPool.first(),
+                    specialistReport = specialistContext,
+                    onStatus = { message ->
+                        workspaceBuildMessage = message
+                        workspaceBuildError = false
+                    }
+                )
+                workspacePendingBatch = result.batch
+                if (result.batch.status == ChangeBatchStatus.BLOCKED) {
+                    workspaceBuildMessage = "بسته تغییرات به دلیل مسیر محرمانه مسدود شد."
+                    workspaceBuildError = true
+                } else if (WorkspacePolicy.requiresApproval(result.batch.changes)) {
+                    workspaceBuildMessage = "تغییرات مهم آماده بررسی‌اند؛ قبل از اعمال، جزئیات را ببین و تأیید کن."
+                    workspaceBuildError = false
+                } else {
+                    workspaceStore.applyBatch(result.batch.id, approved = false)
+                    workspacePendingBatch = null
+                    workspaceReloadKey++
+                    workspaceBuildMessage = "${result.batch.changes.size} تغییر کم‌ریسک/متوسط با موفقیت اعمال شد؛ نسخه‌های قبلی نگهداری شدند."
+                    workspaceBuildError = false
+                }
+            } catch (error: Exception) {
+                workspaceBuildMessage = error.message ?: "ساخت تغییرات پروژه ناموفق بود."
+                workspaceBuildError = true
+            } finally {
+                workspaceBuildRunning = false
+            }
+        }
+    }
+
+    fun approveWorkspaceBatch(batchId: String) {
+        try {
+            val applied = workspaceStore.applyBatch(batchId, approved = true)
+            workspacePendingBatch = null
+            workspaceReloadKey++
+            workspaceBuildMessage = "${applied.changes.size} تغییر مهم با تأیید تو اعمال شد."
+            workspaceBuildError = false
+        } catch (error: Exception) {
+            workspaceBuildMessage = error.message ?: "اعمال تغییرات ناموفق بود."
+            workspaceBuildError = true
+        }
+    }
+
+    fun rejectWorkspaceBatch(batchId: String) {
+        try {
+            workspaceStore.rejectBatch(batchId)
+            workspacePendingBatch = null
+            workspaceBuildMessage = "پیشنهاد رد شد و هیچ فایلی تغییر نکرد."
+            workspaceBuildError = false
+        } catch (error: Exception) {
+            workspaceBuildMessage = error.message ?: "رد پیشنهاد ناموفق بود."
+            workspaceBuildError = true
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets.navigationBars,
         containerColor = MaterialTheme.colorScheme.background,
@@ -287,6 +412,7 @@ fun AIDevTeamApp() {
                 AppTab.entries.forEach { tab ->
                     val icon = when (tab) {
                         AppTab.HOME -> Icons.Default.Home
+                        AppTab.WORKSPACE -> Icons.Default.FolderOpen
                         AppTab.TEAM -> Icons.Default.Group
                         AppTab.MODELS -> Icons.Default.ModelTraining
                         AppTab.SETTINGS -> Icons.Default.Settings
@@ -315,6 +441,18 @@ fun AIDevTeamApp() {
                     onStart = ::startProject,
                     onGoSettings = { activeTab = AppTab.SETTINGS },
                     onGoModels = { activeTab = AppTab.MODELS }
+                )
+                AppTab.WORKSPACE -> WorkspaceScreen(
+                    store = workspaceStore,
+                    canBuild = token != null && selectedModels.isNotEmpty(),
+                    isBuilding = workspaceBuildRunning,
+                    buildMessage = workspaceBuildMessage,
+                    buildError = workspaceBuildError,
+                    pendingBatch = workspacePendingBatch,
+                    reloadKey = workspaceReloadKey,
+                    onBuild = ::startWorkspaceBuild,
+                    onApprove = ::approveWorkspaceBatch,
+                    onReject = ::rejectWorkspaceBatch
                 )
                 AppTab.TEAM -> TeamScreen(
                     roles = SpecialistRegistry.all,
