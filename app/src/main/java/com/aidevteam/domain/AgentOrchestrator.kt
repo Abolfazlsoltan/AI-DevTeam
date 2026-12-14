@@ -27,32 +27,48 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
         val managerSystemPrompt = promptOverrides["manager"]
             ?.takeIf { it.isNotBlank() } ?: manager.systemPrompt
 
-        onProgress(AgentProgress(manager, managerModel, AgentStatus.RUNNING, output = "در حال تحلیل درخواست و انتخاب متخصصان..."))
+        onProgress(
+            AgentProgress(
+                manager,
+                managerModel,
+                AgentStatus.RUNNING,
+                output = "در حال تحلیل درخواست و طراحی وظایف تیم..."
+            )
+        )
 
         val availableRoles = SpecialistRegistry.all
             .filter { it.id != "manager" }
-            .joinToString("\n") { "- " + it.id + ": " + it.title + " — " + it.subtitle }
+            .joinToString("\n") { role ->
+                "- ${role.id}: ${role.title} — ${role.subtitle}"
+            }
+
         val planningPrompt = """
             درخواست کاربر:
             $request
 
-            فهرست متخصصان قابل فراخوانی:
+            متخصصان قابل فراخوانی:
             $availableRoles
 
-            فقط نقش‌هایی را انتخاب کن که برای این درخواست واقعاً لازم‌اند.
-            پاسخ باید فقط یک JSON معتبر و بدون Markdown باشد، با این ساختار:
-            {"specialists":["architect","developer","qa"]}
-            حداقل دو نقش و حداکثر هشت نقش انتخاب کن. نقش manager را در فهرست نیاور.
+            وظیفه تو فقط انتخاب نام نقش‌ها نیست. درخواست را به چند مسئولیت مستقل تقسیم کن
+            و برای هر متخصص، یک وظیفه دقیق، اختصاصی و قابل تحویل بنویس.
+            هر متخصص باید فقط روی مسئولیت خودش تمرکز کند و نتیجه‌ای ارائه دهد که مدیر بتواند ارزیابی کند.
+            فقط نقش‌های واقعاً لازم را انتخاب کن؛ نقش manager را انتخاب نکن.
+            پاسخ باید فقط JSON معتبر و بدون Markdown باشد، دقیقاً با این ساختار:
+            {"tasks":[
+              {"specialist":"architect","task":"وظیفه دقیق و اختصاصی","deliverable":"خروجی مورد انتظار"},
+              {"specialist":"qa","task":"وظیفه دقیق و اختصاصی","deliverable":"خروجی مورد انتظار"}
+            ]}
+            حداقل دو نقش و حداکثر هشت نقش انتخاب کن.
         """.trimIndent()
 
-        val plannerResult: Result<String> = try {
+        val planningResult: Result<String> = try {
             Result.success(
                 client.chatCompletion(
                     token = token,
                     model = managerModel,
                     systemPrompt = managerSystemPrompt,
                     userPrompt = planningPrompt,
-                    maxTokens = 500
+                    maxTokens = 1100
                 )
             )
         } catch (cancelled: CancellationException) {
@@ -60,28 +76,49 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
         } catch (error: Exception) {
             Result.failure(error)
         }
-        val fallbackRoles = SpecialistRegistry.chooseFor(request)
-        val plannedIds = plannerResult.getOrNull()
-            ?.let { raw -> runCatching { parseSpecialistIds(raw) }.getOrNull() }
+
+        val plannedTasks = planningResult.getOrNull()
+            ?.let { raw -> runCatching { parseSpecialistTasks(raw) }.getOrNull() }
             .orEmpty()
-        val roles = plannedIds
+
+        val plannedRoles = plannedTasks.keys
             .mapNotNull { SpecialistRegistry.byId(it) }
             .filter { it.id != "manager" }
             .distinctBy { it.id }
             .take(8)
-            .takeIf { it.size >= 2 }
-            ?: fallbackRoles
 
-        val plannerNote = if (plannerResult.isSuccess) {
-            "متخصصان انتخاب‌شده: " + roles.joinToString("، ") { it.title }
+        val fallbackRoles = SpecialistRegistry.chooseFor(request)
+        val roles = plannedRoles.takeIf { it.size >= 2 } ?: fallbackRoles
+
+        val taskByRole = if (plannedRoles.size >= 2) {
+            plannedTasks
         } else {
-            "انتخاب متخصصان با قواعد پشتیبان انجام شد: " + roles.joinToString("، ") { it.title }
+            emptyMap()
         }
-        onProgress(AgentProgress(manager, managerModel, AgentStatus.COMPLETED, output = plannerNote))
+
+        val plannerNote = if (taskByRole.isNotEmpty()) {
+            "مدیر برای ${roles.size} متخصص وظایف جداگانه تعیین کرد."
+        } else {
+            "برنامه‌ریزی مدل کامل نبود؛ انتخاب متخصصان با قواعد پشتیبان انجام شد."
+        }
+        onProgress(
+            AgentProgress(
+                manager,
+                managerModel,
+                AgentStatus.COMPLETED,
+                output = plannerNote + " اعضا: " + roles.joinToString("، ") { it.title }
+            )
+        )
 
         val semaphore = Semaphore(parallelism.coerceIn(1, 10))
         roles.forEachIndexed { index, role ->
-            onProgress(AgentProgress(role, modelPool[index % modelPool.size], AgentStatus.QUEUED))
+            onProgress(
+                AgentProgress(
+                    role,
+                    modelPool[index % modelPool.size],
+                    AgentStatus.QUEUED
+                )
+            )
         }
 
         val completed = coroutineScope {
@@ -91,26 +128,38 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
                     semaphore.withPermit {
                         onProgress(AgentProgress(role, model, AgentStatus.RUNNING))
                         try {
-                            val task = """
+                            val assignedTask = taskByRole[role.id]
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "مسئولیت اختصاصی تو: ${role.subtitle}"
+
+                            val userTask = """
                                 درخواست اصلی کاربر:
                                 $request
 
-                                مسئولیت اختصاصی تو:
-                                ${role.subtitle}
+                                وظیفه‌ای که مدیر به تو سپرده است:
+                                $assignedTask
 
-                                خروجی را به فارسی، ساختاریافته و عملی ارائه کن. تصمیم‌های خودت را از فرضیات جدا کن.
-                                بخش‌های نامشخص را علامت بزن و برای آن‌ها راه‌حل امن پیشنهادی بده.
+                                فقط روی همین وظیفه تمرکز کن.
+                                خروجی را به فارسی، ساختاریافته، عملی و قابل ارزیابی ارائه کن.
+                                فرضیات را از واقعیت جدا کن، ریسک‌ها و وابستگی‌ها را مشخص کن
+                                و هر جا امکان دارد معیار پذیرش یا نمونه عملی ارائه بده.
                             """.trimIndent()
+
                             val systemPrompt = promptOverrides[role.id]
                                 ?.takeIf { it.isNotBlank() } ?: role.systemPrompt
+
                             val output = client.chatCompletion(
                                 token = token,
                                 model = model,
                                 systemPrompt = systemPrompt,
-                                userPrompt = task
+                                userPrompt = userTask
                             )
-                            AgentProgress(role, model, AgentStatus.COMPLETED, output = output)
-                                .also { onProgress(it) }
+                            AgentProgress(
+                                role,
+                                model,
+                                AgentStatus.COMPLETED,
+                                output = output
+                            ).also { onProgress(it) }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -128,20 +177,34 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
 
         val usable = completed.filter { it.status == AgentStatus.COMPLETED }
         if (usable.isEmpty()) {
-            throw IllegalStateException(completed.firstOrNull()?.error ?: "هیچ متخصصی نتوانست پاسخ دریافت کند.")
+            throw IllegalStateException(
+                completed.firstOrNull()?.error ?: "هیچ متخصصی نتوانست پاسخ دریافت کند."
+            )
         }
 
         val material = completed.joinToString("\n\n") { result ->
             buildString {
                 append("### " + result.role.title + " — " + result.modelId + "\n")
-                if (result.status == AgentStatus.COMPLETED) append(result.output)
-                else append("این متخصص پاسخ نگرفت: " + result.error)
+                if (result.status == AgentStatus.COMPLETED) {
+                    append(result.output)
+                } else {
+                    append("این متخصص پاسخ نگرفت: " + result.error)
+                }
             }
         }
 
-        onProgress(AgentProgress(manager, managerModel, AgentStatus.RUNNING, output = "در حال داوری و یکپارچه‌سازی گزارش‌ها..."))
+        onProgress(
+            AgentProgress(
+                manager,
+                managerModel,
+                AgentStatus.RUNNING,
+                output = "در حال داوری و یکپارچه‌سازی گزارش‌های تخصصی..."
+            )
+        )
+
         val synthesisPrompt = """
-            تو مدیر ارشد یک تیم چندعاملی هستی. خروجی متخصصان را با دقت ادغام کن.
+            تو مدیر ارشد این تیم چندعاملی هستی.
+            گزارش متخصصان را با دقت بررسی و یکپارچه کن.
             تناقض‌ها را آشکار کن، ادعاهای بدون پشتوانه را قطعی جلوه نده و موارد مهم جاافتاده را مشخص کن.
             یک پاسخ نهایی منسجم به فارسی بده که شامل این بخش‌ها باشد:
             ۱) جمع‌بندی تصمیم‌ها
@@ -163,22 +226,48 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            "گزارش مدیر در مرحله تلفیق تولید نشد: " + error.message + "\n\nخروجی متخصصان:\n" + material
+            "گزارش مدیر در مرحله تلفیق تولید نشد: " +
+                error.message + "\n\nخروجی متخصصان:\n" + material
         }
-        onProgress(AgentProgress(manager, managerModel, AgentStatus.COMPLETED, output = "برنامه‌ریزی و داوری پایان یافت."))
-        return AgentReport(listOf(AgentProgress(manager, managerModel, AgentStatus.COMPLETED)) + completed, finalReport)
+
+        onProgress(
+            AgentProgress(
+                manager,
+                managerModel,
+                AgentStatus.COMPLETED,
+                output = "برنامه‌ریزی، ارزیابی و یکپارچه‌سازی پایان یافت."
+            )
+        )
+
+        return AgentReport(
+            listOf(AgentProgress(manager, managerModel, AgentStatus.COMPLETED)) + completed,
+            finalReport
+        )
     }
 
-    private fun parseSpecialistIds(raw: String): List<String> {
+    private fun parseSpecialistTasks(raw: String): Map<String, String> {
         val start = raw.indexOf('{')
         val end = raw.lastIndexOf('}')
-        if (start < 0 || end <= start) return emptyList()
+        if (start < 0 || end <= start) return emptyMap()
+
         val json = JSONObject(raw.substring(start, end + 1))
-        val values = json.optJSONArray("specialists") ?: return emptyList()
-        return buildList {
-            for (index in 0 until values.length()) {
-                values.optString(index).takeIf { it.isNotBlank() }?.let { add(it) }
+        val tasks = json.optJSONArray("tasks") ?: return emptyMap()
+        val result = linkedMapOf<String, String>()
+
+        for (index in 0 until tasks.length()) {
+            val item = tasks.optJSONObject(index) ?: continue
+            val specialist = item.optString("specialist").trim()
+            val task = item.optString("task").trim()
+            val deliverable = item.optString("deliverable").trim()
+
+            if (specialist.isBlank() || task.isBlank()) continue
+            val fullTask = if (deliverable.isBlank()) {
+                task
+            } else {
+                task + "\nخروجی مورد انتظار: " + deliverable
             }
+            result[specialist] = fullTask
         }
+        return result
     }
 }
