@@ -22,8 +22,9 @@ class WorkspacePolicyTest {
             "/etc/passwd",
             "~/id_rsa",
             ".git/config",
+            ".GIT/config",
             "app/.git/index",
-            "build/output.apk",
+            "BUILD/output.apk",
             "folder//file.txt"
         )
         invalid.forEach { path ->
@@ -52,6 +53,8 @@ class WorkspacePolicyTest {
             assertTrue("Sensitive path was not detected: $path", WorkspacePolicy.isSensitivePath(path))
         }
         assertFalse(WorkspacePolicy.isSensitivePath("app/src/main/MainActivity.kt"))
+        assertFalse(WorkspacePolicy.isSensitivePath(".env.example"))
+        assertFalse(WorkspacePolicy.isSensitivePath("config/.env.template"))
     }
 
     @Test
