@@ -54,7 +54,7 @@ AI DevTeam یک اپلیکیشن بومی Android است که درخواست پ�
 پروژه را در Android Studio باز کنید و اجازه دهید Gradle Sync انجام شود. تنظیمات فعلی:
 
 - JDK 17
-- Android SDK 36
+- Android SDK 37
 - حداقل Android 8.0 (API 26)
 
 در Android Studio پروژه را باز کنید و اجازه دهید Gradle Sync انجام شود. برای ساخت از خط فرمان، روی ویندوز از `gradlew.bat` و روی Linux/macOS از `./gradlew` استفاده کنید:
@@ -63,7 +63,7 @@ AI DevTeam یک اپلیکیشن بومی Android است که درخواست پ�
 ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Gradle Wrapper نسخه 9.1 همراه پروژه است و checksum رسمی توزیع آن نیز بررسی می‌شود؛ نیازی به نصب سراسری Gradle نیست. Android SDK و JDK 17 همچنان لازم‌اند.
+Gradle Wrapper نسخه 9.6 همراه پروژه است و checksum رسمی توزیع آن نیز بررسی می‌شود؛ نیازی به نصب سراسری Gradle نیست. Android SDK و JDK 17 همچنان لازم‌اند.
 
 خروجی:
 
