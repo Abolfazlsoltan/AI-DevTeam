@@ -94,7 +94,7 @@ class WorkspaceArchiveService(
                     if (WorkspacePolicy.isSensitivePath(path)) {
                         throw IOException("آرشیو شامل فایل محرمانه است و وارد کردن آن مجاز نیست: $path")
                     }
-                    if (!seen.add(path)) throw IOException("ZIP یک مسیر تکراری دارد: $path")
+                    if (!seen.add(path.lowercase())) throw IOException("ZIP یک مسیر تکراری دارد (با احتساب تفاوت حروف): $path")
 
                     val bytes = readBoundedEntry(zip, WorkspacePolicy.MAX_FILE_BYTES)
                     totalBytes += bytes.size
