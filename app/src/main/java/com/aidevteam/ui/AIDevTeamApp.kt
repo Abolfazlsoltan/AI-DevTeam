@@ -836,43 +836,93 @@ fun AIDevTeamApp() {
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.navigationBars,
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                AppTab.entries.forEach { tab ->
-                    val icon = when (tab) {
-                        AppTab.CHAT -> Icons.Default.Home
-                        AppTab.WORKSPACE -> Icons.Default.FolderOpen
-                        AppTab.TEAM -> Icons.Default.Group
-                        AppTab.MODELS -> Icons.Default.ModelTraining
-                        AppTab.SETTINGS -> Icons.Default.Settings
+        topBar = {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Default.Menu, contentDescription = "منو")
                     }
-                    NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        icon = { Icon(icon, contentDescription = null) },
-                        label = { Text(tab.title, fontSize = 11.sp) }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("گفتگوی جدید") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                activeTab = AppTab.CHAT
+                                chatDraft = ""
+                                chatMessages.clear()
+                                saveChatMessages(preferences, chatMessages)
+                            }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("فضای کار") },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                            onClick = { menuExpanded = false; activeTab = AppTab.WORKSPACE }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("متخصصان") },
+                            leadingIcon = { Icon(Icons.Default.Group, contentDescription = null) },
+                            onClick = { menuExpanded = false; activeTab = AppTab.TEAM }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("کتابخانه مدل‌ها") },
+                            leadingIcon = { Icon(Icons.Default.ModelTraining, contentDescription = null) },
+                            onClick = { menuExpanded = false; activeTab = AppTab.MODELS }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("افزونه‌ها و تنظیمات") },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            onClick = { menuExpanded = false; activeTab = AppTab.SETTINGS }
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when (activeTab) {
+                            AppTab.CHAT -> "AI DevTeam"
+                            AppTab.WORKSPACE -> "فضای کار"
+                            AppTab.TEAM -> "متخصصان"
+                            AppTab.MODELS -> "مدل‌ها"
+                            AppTab.SETTINGS -> "افزونه‌ها و تنظیمات"
+                        },
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    if (activeTab == AppTab.CHAT) {
+                        Text("گفت‌وگو با مدیر تیم", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (activeTab == AppTab.CHAT) {
+                    IconButton(onClick = {
+                        chatDraft = ""
+                        chatMessages.clear()
+                        saveChatMessages(preferences, chatMessages)
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = "گفتگوی جدید")
+                    }
                 }
             }
-        }
+        },
+        contentWindowInsets = WindowInsets.navigationBars,
+        containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (activeTab) {
-                AppTab.HOME -> HomeScreen(
-                    user = hfUser,
-                    localModelSelected = LocalModelCatalog.MODEL_ID in selectedModels,
-                    selectedModelCount = selectedModels.size,
-                    projectRequest = projectRequest,
-                    onRequestChange = { projectRequest = it },
-                    projectRunning = projectRunning,
+                AppTab.CHAT -> ChatScreen(
+                    messages = chatMessages.toList(),
+                    draft = chatDraft,
+                    onDraftChange = { chatDraft = it },
+                    isThinking = projectRunning,
                     progress = progress.values.toList(),
-                    finalReport = finalReport,
-                    runError = runError,
-                    onStart = ::startProject,
-                    onGoSettings = { activeTab = AppTab.SETTINGS },
-                    onGoModels = { activeTab = AppTab.MODELS }
+                    onSend = { startProject(chatDraft) }
                 )
                 AppTab.WORKSPACE -> WorkspaceScreen(
                     store = workspaceStore,
@@ -964,34 +1014,21 @@ fun AIDevTeamApp() {
                     onCheckForAppUpdate = ::checkForAppUpdate,
                     onInstallAppUpdate = ::installAppUpdate,
                     username = hfUser?.username,
-                    clientId = clientId,
-                    onClientIdChange = { clientId = it },
-                    manualToken = manualToken,
-                    onManualTokenChange = { manualToken = it },
                     authMessage = authMessage,
                     authError = authError,
                     authLoading = authLoading,
                     deviceAuthorization = deviceAuthorization,
-                    onOpenOAuthSettings = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/settings/applications")))
-                    },
                     onStartOAuth = ::startDeviceLogin,
-                    onConnectToken = { connectWithToken(manualToken) },
                     onDisconnect = {
                         tokenStore.clear()
                         token = null
                         hfUser = null
-                        authMessage = "از حساب Hugging Face خارج شدید."
+                        deviceAuthorization = null
+                        authMessage = ""
                         authError = false
                     },
-                    parallelism = parallelism,
-                    onParallelismChange = {
-                        parallelism = it
-                        preferences.edit().putInt("parallelism", it.toInt()).apply()
-                    },
                     gitHubUsername = gitHubUser?.login,
-                    gitHubTokenInput = gitHubTokenInput,
-                    onGitHubTokenChange = { gitHubTokenInput = it },
+                    gitHubDeviceAuthorization = gitHubDeviceAuthorization,
                     gitHubRepository = gitHubRepository,
                     onGitHubRepositoryChange = {
                         gitHubRepository = it
@@ -1000,44 +1037,18 @@ fun AIDevTeamApp() {
                     gitHubMessage = gitHubMessage,
                     gitHubError = gitHubError,
                     gitHubLoading = gitHubLoading,
-                    onConnectGitHub = { connectGitHub(gitHubTokenInput) },
+                    onConnectGitHub = ::startGitHubDeviceLogin,
                     onDisconnectGitHub = {
                         gitHubTokenStore.clear()
                         gitHubToken = null
                         gitHubUser = null
-                        gitHubMessage = "اتصال GitHub قطع شد."
+                        gitHubDeviceAuthorization = null
+                        gitHubMessage = ""
                         gitHubError = false
                     }
                 )
             }
         }
-    }
-
-    if (showAppUpdatePrompt && appUpdateInfo != null) {
-        AlertDialog(
-            onDismissRequest = { showAppUpdatePrompt = false },
-            title = { Text("نسخه جدید AI DevTeam آماده است") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("نسخه فعلی: ${appUpdateInfo?.currentVersion}")
-                    Text("نسخه جدید: ${appUpdateInfo?.latestVersion}")
-                    if (appUpdateInfo?.releaseNotes?.isNotBlank() == true) {
-                        Text("تغییرات: ${appUpdateInfo?.releaseNotes}")
-                    }
-                    Text("برنامه حذف نمی‌شود؛ نصب‌کننده اندروید نسخه فعلی را به‌روزرسانی می‌کند.")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAppUpdatePrompt = false
-                    installAppUpdate()
-                }) { Text("دریافت و نصب") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAppUpdatePrompt = false }) { Text("بعداً") }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
-        )
     }
 
     editingRole?.let { role ->
@@ -1070,177 +1081,182 @@ fun AIDevTeamApp() {
 }
 
 @Composable
-private fun HomeScreen(
-    user: HuggingFaceUser?,
-    localModelSelected: Boolean,
-    selectedModelCount: Int,
-    projectRequest: String,
-    onRequestChange: (String) -> Unit,
-    projectRunning: Boolean,
+private fun ChatScreen(
+    messages: List<ChatMessage>,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    isThinking: Boolean,
     progress: List<AgentProgress>,
-    finalReport: String,
-    runError: String,
-    onStart: () -> Unit,
-    onGoSettings: () -> Unit,
-    onGoModels: () -> Unit
+    onSend: () -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF8F74FF), Color(0xFF49CDBE)))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(27.dp))
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("AI DevTeam", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    Text("تیم هوشمند ساخت و توسعه پروژه", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                }
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Text("نسخه ۰.۱", modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF252247))
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size, isThinking, progress.size) {
+        val lastItem = messages.size + if (isThinking) 1 else 0
+        if (lastItem > 0) listState.animateScrollToItem(lastItem - 1)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (messages.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    Modifier.fillMaxWidth().background(
-                        Brush.linearGradient(listOf(Color(0xFF30265E), Color(0xFF173E4A)))
-                    ).padding(20.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("ایده‌ات را به تیم بسپار", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(
-                            "متخصصان متناسب با نیاز پروژه انتخاب می‌شوند، هم‌زمان کار می‌کنند و در پایان مدیر، خروجی‌ها را یکپارچه می‌کند.",
-                            color = Color(0xFFD8D8F2), fontSize = 13.sp, lineHeight = 21.sp
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Lan, contentDescription = null, tint = Color(0xFF80E4D9), modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                when {
-                                    user != null -> "متصل به Hugging Face · ${user.username}"
-                                    localModelSelected -> "مدل آفلاین روی گوشی انتخاب شده"
-                                    else -> "برای مدل‌های آنلاین، Hugging Face را متصل کنید"
-                                },
-                                color = Color.White, fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard(
-                    modifier = Modifier.weight(1f),
-                    title = "مدل‌های انتخاب‌شده",
-                    value = selectedModelCount.toString(),
-                    detail = "حداکثر ۱۰ مدل",
-                    icon = Icons.Default.ModelTraining
-                )
-                MetricCard(
-                    modifier = Modifier.weight(1f),
-                    title = "متخصصان آماده",
-                    value = SpecialistRegistry.all.size.toString(),
-                    detail = "انتخاب پویا",
-                    icon = Icons.Default.Group
-                )
-            }
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.RocketLaunch, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("پروژه جدید", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    }
-                    OutlinedTextField(
-                        value = projectRequest,
-                        onValueChange = onRequestChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 4,
-                        maxLines = 7,
-                        placeholder = { Text("چه چیزی می‌خواهی بسازی؟ هدف، امکانات و جزئیات را بنویس...") },
-                        label = { Text("شرح پروژه") }
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("$selectedModelCount مدل در صف تیم", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onGoModels) { Text("مدیریت مدل‌ها") }
-                    }
-                    Button(
-                        onClick = onStart,
-                        enabled = !projectRunning && projectRequest.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(16.dp)
+                    Box(
+                        Modifier.size(58.dp).clip(RoundedCornerShape(20.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF8F74FF), Color(0xFF49CDBE)))),
+                        contentAlignment = Alignment.Center
                     ) {
-                        if (projectRunning) {
-                            CircularProgressIndicator(modifier = Modifier.size(19.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(9.dp))
-                            Text("تیم در حال کار است...")
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("شروع همکاری متخصصان")
-                        }
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                     }
-                    if (user == null && !localModelSelected) {
-                        TextButton(onClick = onGoSettings, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                            Text("اتصال حساب Hugging Face")
+                    Text("چه کاری برات انجام بدم؟", fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "درخواستت رو بنویس؛ مدیر تیم متخصصان لازم رو انتخاب می‌کنه و کار رو پیش می‌بره.",
+                        fontSize = 13.sp,
+                        lineHeight = 21.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 17.dp,
+                    vertical = 18.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+                items(messages, key = { it.id }) { message ->
+                    ChatMessageRow(message)
+                }
+                if (isThinking) {
+                    item(key = "manager-thinking") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("مدیر در حال هماهنگی تیم است…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                val active = progress.filter { it.status == AgentStatus.RUNNING }.map { it.role.title }
+                                if (active.isNotEmpty()) {
+                                    Text(
+                                        active.joinToString("، "),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
-                    }
-                    if (runError.isNotBlank()) {
-                        Text(runError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     }
                 }
             }
         }
-        if (progress.isNotEmpty()) {
-            item {
-                Text("وضعیت اعضای تیم", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
-            items(progress.sortedBy { it.role.id }, key = { it.role.id }) { item ->
-                AgentProgressCard(item)
-            }
-        }
-        if (projectRunning) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(9.dp))
-                    Text("پاسخ متخصصان دریافت و سپس توسط مدیر تلفیق می‌شود.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        if (finalReport.isNotBlank()) {
-            item {
-                Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("جمع‌بندی مدیر پروژه", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 2.dp
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = onDraftChange,
+                            modifier = Modifier.weight(1f).heightIn(min = 40.dp, max = 140.dp).padding(vertical = 10.dp),
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            minLines = 1,
+                            maxLines = 5,
+                            decorationBox = { innerTextField ->
+                                Box {
+                                    if (draft.isBlank()) {
+                                        Text(
+                                            "پیامی برای مدیر بنویس…",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
+                        )
+                        IconButton(
+                            onClick = onSend,
+                            enabled = draft.isNotBlank() && !isThinking
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = "ارسال", tint = if (draft.isNotBlank() && !isThinking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(finalReport, fontSize = 13.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatMessageRow(message: ChatMessage) {
+    if (message.fromUser) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            Surface(
+                modifier = Modifier.widthIn(max = 330.dp),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    message.content,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    fontSize = 14.sp,
+                    lineHeight = 23.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start,
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF8F74FF), Color(0xFF49CDBE)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                message.content,
+                modifier = Modifier.weight(1f).padding(top = 2.dp),
+                fontSize = 14.sp,
+                lineHeight = 24.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
