@@ -35,7 +35,8 @@ data class ProposedFileChange(
     val operation: FileOperation,
     val content: String,
     val summary: String,
-    val risk: ReviewRisk
+    val risk: ReviewRisk,
+    val expectedVersion: Int? = null
 )
 
 data class ChangeBatch(
