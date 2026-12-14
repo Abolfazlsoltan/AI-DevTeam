@@ -57,11 +57,13 @@ AI DevTeam یک اپلیکیشن بومی Android است که درخواست پ�
 - Android SDK 36
 - حداقل Android 8.0 (API 26)
 
-برای ساخت نسخه Debug در محیطی که Gradle و Android SDK نصب هستند:
+در Android Studio پروژه را باز کنید و اجازه دهید Gradle Sync انجام شود. برای ساخت از خط فرمان، روی ویندوز از `gradlew.bat` و روی Linux/macOS از `./gradlew` استفاده کنید:
 
 ```bash
-gradle --no-daemon :app:assembleDebug
+./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 ```
+
+Gradle Wrapper نسخه 9.1 همراه پروژه است و checksum رسمی توزیع آن نیز بررسی می‌شود؛ نیازی به نصب سراسری Gradle نیست. Android SDK و JDK 17 همچنان لازم‌اند.
 
 خروجی:
 
