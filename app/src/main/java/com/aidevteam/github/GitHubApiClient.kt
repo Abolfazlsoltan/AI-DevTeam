@@ -84,7 +84,9 @@ class GitHubApiClient {
                 Request.Builder().url("$API_ROOT/repos/$repo").get().build()
             )
             val permissions = json.optJSONObject("permissions")
-            val canPush = permissions?.optBoolean("push", false) ?: false
+            // Some token scopes omit the permissions object. Treat missing as unknown
+            // and let the write API return the authoritative 403/permission error.
+            val canPush = permissions?.let { !it.has("push") || it.optBoolean("push", false) } ?: true
             GitHubRepositoryInfo(
                 fullName = json.optString("full_name", repo),
                 defaultBranch = json.optString("default_branch").ifBlank {
@@ -433,7 +435,7 @@ class GitHubApiClient {
                 throw IOException("شاخه پیش‌فرض مخزن مشخص نیست.")
             },
             isPrivate = json.optBoolean("private", false),
-            canPush = permissions?.optBoolean("push", false) ?: false
+            canPush = permissions?.let { !it.has("push") || it.optBoolean("push", false) } ?: true
         )
     }
 
