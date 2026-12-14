@@ -63,6 +63,9 @@ import com.aidevteam.workspace.WorkspaceFile
 import com.aidevteam.workspace.WorkspacePolicy
 import com.aidevteam.workspace.WorkspaceProject
 import com.aidevteam.workspace.WorkspaceStore
+import com.aidevteam.workspace.WorkspaceValidator
+import com.aidevteam.workspace.WorkspaceValidationReport
+import com.aidevteam.workspace.ValidationSeverity
 
 @Composable
 fun WorkspaceScreen(
@@ -95,6 +98,7 @@ fun WorkspaceScreen(
     var localError by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(emptyList<FileRevision>()) }
     var localPendingBatch by remember(store) { mutableStateOf<ChangeBatch?>(null) }
+    var validationReport by remember { mutableStateOf<WorkspaceValidationReport?>(null) }
 
     fun refreshProjects() {
         projects = store.listProjects()
@@ -272,6 +276,19 @@ fun WorkspaceScreen(
                             ) {
                                 Text("خروجی ZIP", fontSize = 11.sp)
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                validationReport = WorkspaceValidator().validate(currentProject, files)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null)
+                            Spacer(Modifier.width(7.dp))
+                            Text("بررسی ساختار پروژه")
+                        }
+                        validationReport?.let { report ->
+                            ValidationReportCard(report)
                         }
                     }
                 }
@@ -544,6 +561,63 @@ fun WorkspaceScreen(
             },
             confirmButton = { TextButton(onClick = { historyOpen = false }) { Text("بستن") } }
         )
+    }
+}
+
+@Composable
+private fun ValidationReportCard(report: WorkspaceValidationReport) {
+    val tint = when {
+        report.errorCount > 0 -> MaterialTheme.colorScheme.error
+        report.warningCount > 0 -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Verified, contentDescription = null, tint = tint)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("گزارش بررسی ایستا", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        "${report.projectType} · ${report.checkedFiles} فایل · ${"%.1f".format(report.totalBytes / (1024.0 * 1024.0))} MB",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("خطا: ${report.errorCount}", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                Text("هشدار: ${report.warningCount}", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            report.items.forEach { item ->
+                val color = when (item.severity) {
+                    ValidationSeverity.ERROR -> MaterialTheme.colorScheme.error
+                    ValidationSeverity.WARNING -> MaterialTheme.colorScheme.primary
+                    ValidationSeverity.INFO -> MaterialTheme.colorScheme.secondary
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when (item.severity) {
+                                ValidationSeverity.ERROR -> "خطا"
+                                ValidationSeverity.WARNING -> "هشدار"
+                                ValidationSeverity.INFO -> "اطلاع"
+                            },
+                            fontSize = 9.sp,
+                            color = color,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(item.title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(item.detail, fontSize = 10.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    item.path?.let { Text(it, fontSize = 9.sp, color = color) }
+                }
+            }
+        }
     }
 }
 
