@@ -70,7 +70,7 @@ object WorkspacePolicy {
         require(segments.none { it.isBlank() || it == "." || it == ".." }) {
             "مسیر شامل بخش نامعتبر یا تلاش برای خروج از پوشه پروژه است."
         }
-        require(segments.none { it.startsWith(".git") || it == ".idea" || it == "build" }) {
+        require(segments.none { it == ".git" || it == ".idea" || it == "build" }) {
             "ویرایش پوشه‌های داخلی ابزار ساخت در این نسخه مجاز نیست."
         }
         return segments.joinToString("/")
