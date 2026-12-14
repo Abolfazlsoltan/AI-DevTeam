@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -334,7 +335,7 @@ fun AIDevTeamApp() {
                         val id = manualModelId.trim()
                         if (id.isNotBlank()) {
                             models = (models + HuggingFaceModel(id)).distinctBy { it.id }
-                            persistSelectedModels(selectedModels + id)
+                            if (selectedModels.size < 10 || id in selectedModels) persistSelectedModels(selectedModels + id)
                             manualModelId = ""
                         }
                     },
@@ -358,6 +359,9 @@ fun AIDevTeamApp() {
                     authError = authError,
                     authLoading = authLoading,
                     deviceAuthorization = deviceAuthorization,
+                    onOpenOAuthSettings = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/settings/applications")))
+                    },
                     onStartOAuth = ::startDeviceLogin,
                     onConnectToken = { connectWithToken(manualToken) },
                     onDisconnect = {
@@ -758,6 +762,7 @@ private fun SettingsScreen(
     authError: Boolean,
     authLoading: Boolean,
     deviceAuthorization: DeviceAuthorization?,
+    onOpenOAuthSettings: () -> Unit,
     onStartOAuth: () -> Unit,
     onConnectToken: () -> Unit,
     onDisconnect: () -> Unit,
@@ -803,9 +808,7 @@ private fun SettingsScreen(
                             Text("ورود با Hugging Face")
                         }
                         TextButton(
-                            onClick = {
-                                // The settings URL is opened by the system browser.
-                            },
+                            onClick = onOpenOAuthSettings,
                             modifier = Modifier.align(Alignment.End)
                         ) { Text("ساخت OAuth App از تنظیمات HF", color = MaterialTheme.colorScheme.primary) }
                         Text("روش دوم: توکن دسترسی شخصی", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -815,7 +818,8 @@ private fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("HF access token") },
-                            placeholder = { Text("hf_…") }
+                            placeholder = { Text("hf_…") },
+                            visualTransformation = PasswordVisualTransformation()
                         )
                         OutlinedButton(onClick = onConnectToken, enabled = !authLoading && manualToken.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                             Text("بررسی و ذخیره توکن")
