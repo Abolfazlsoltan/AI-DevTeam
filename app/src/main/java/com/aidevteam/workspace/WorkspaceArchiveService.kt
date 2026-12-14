@@ -13,7 +13,8 @@ import java.util.zip.ZipOutputStream
 data class WorkspaceArchiveResult(
     val fileCount: Int,
     val totalBytes: Long,
-    val changeBatch: ChangeBatch? = null
+    val changeBatch: ChangeBatch? = null,
+    val changeBatches: List<ChangeBatch> = emptyList()
 )
 
 /**
@@ -111,13 +112,17 @@ class WorkspaceArchiveService(
         }
 
         if (changes.isEmpty()) throw IOException("در ZIP هیچ فایل متنی قابل وارد کردنی پیدا نشد.")
-        val batch = store.createChangeBatch(
-            projectId = project.id,
-            title = "وارد کردن آرشیو پروژه",
-            summary = "${changes.size} فایل متنی از ZIP وارد شده‌اند. تغییرات مهم نیازمند تأیید هستند؛ فایل‌های محرمانه خودکار مسدود می‌شوند.",
-            proposedChanges = changes
-        )
-        return WorkspaceArchiveResult(changes.size, totalBytes, batch)
+        val chunks = changes.chunked(WorkspacePolicy.MAX_CHANGES_PER_BATCH)
+        val batches = chunks.mapIndexed { index, chunk ->
+            store.createChangeBatch(
+                projectId = project.id,
+                title = if (chunks.size == 1) "وارد کردن آرشیو پروژه"
+                else "وارد کردن آرشیو · بخش ${index + 1} از ${chunks.size}",
+                summary = "${chunk.size} فایل از ZIP وارد شده‌اند. تغییرات مهم نیازمند تأیید هستند؛ فایل‌های محرمانه خودکار مسدود می‌شوند.",
+                proposedChanges = chunk
+            )
+        }
+        return WorkspaceArchiveResult(changes.size, totalBytes, batches.firstOrNull(), batches)
     }
 
     private fun readBoundedEntry(zip: ZipInputStream, maxBytes: Int): ByteArray {
