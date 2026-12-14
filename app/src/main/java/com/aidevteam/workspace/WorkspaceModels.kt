@@ -142,6 +142,9 @@ object WorkspacePolicy {
     fun containsBlockedChange(changes: List<ProposedFileChange>): Boolean =
         changes.any { it.risk == ReviewRisk.CRITICAL }
 
+    fun expectedVersionMatches(currentVersion: Int, expectedVersion: Int?): Boolean =
+        expectedVersion == null || currentVersion == expectedVersion
+
     fun calculateProjectBytes(files: List<WorkspaceFile>): Int =
         files.sumOf { it.content.toByteArray(Charsets.UTF_8).size }
 }
