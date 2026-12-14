@@ -50,12 +50,12 @@ object SpecialistRegistry {
         }
         add("architect")
         add("developer")
-        if (listOf("android", "اندروید", "اپلیکیشن", "اپ ", "موبایل", "kotlin", "compose").any(text::contains)) add("android")
-        if (listOf("ui", "ux", "رابط", "ظاهر", "طراحی", "اپلیکیشن", "وب‌سایت", "website").any(text::contains)) add("designer")
+        if (listOf("android", "اندروید", "اپلیکیشن", "اپ ", "موبایل", "kotlin", "compose").any { keyword -> text.contains(keyword) }) add("android")
+        if (listOf("ui", "ux", "رابط", "ظاهر", "طراحی", "اپلیکیشن", "وب‌سایت", "website").any { keyword -> text.contains(keyword) }) add("designer")
         add("qa")
-        if (listOf("login", "oauth", "token", "auth", "امنیت", "پرداخت", "حساب", "رمز", "کلید", "api").any(text::contains)) add("security")
-        if (listOf("database", "دیتابیس", "ذخیره", "اطلاعات", "آفلاین", "همگام").any(text::contains)) add("data")
-        if (listOf("مستند", "راهنما", "readme", "documentation").any(text::contains)) add("docs")
+        if (listOf("login", "oauth", "token", "auth", "امنیت", "پرداخت", "حساب", "رمز", "کلید", "api").any { keyword -> text.contains(keyword) }) add("security")
+        if (listOf("database", "دیتابیس", "ذخیره", "اطلاعات", "آفلاین", "همگام").any { keyword -> text.contains(keyword) }) add("data")
+        if (listOf("مستند", "راهنما", "readme", "documentation").any { keyword -> text.contains(keyword) }) add("docs")
         return selected.values.toList()
     }
 
