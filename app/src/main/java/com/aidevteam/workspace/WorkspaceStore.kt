@@ -184,7 +184,7 @@ class WorkspaceStore(context: Context) {
                     require(currentFile != null) {
                         "تعارض؛ فایل برای تغییر وجود ندارد: " + change.path
                     }
-                    require(change.expectedVersion == null || currentFile.version == change.expectedVersion) {
+                    require(WorkspacePolicy.expectedVersionMatches(currentFile.version, change.expectedVersion)) {
                         "تعارض نسخه در فایل ${change.path}؛ این فایل بعد از پیشنهاد تغییر کرده است. پیشنهاد جدید بساز تا تغییر کاربر حفظ شود."
                     }
                 }
