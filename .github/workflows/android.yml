@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HUGGINGFACE_OAUTH_CLIENT_ID: ${{ vars.HUGGINGFACE_OAUTH_CLIENT_ID }}
-      GITHUB_OAUTH_CLIENT_ID: ${{ vars.GITHUB_OAUTH_CLIENT_ID }}
+      GITHUB_OAUTH_CLIENT_ID: ${{ vars.GH_OAUTH_CLIENT_ID }}
     timeout-minutes: 40
     steps:
       - name: Checkout
