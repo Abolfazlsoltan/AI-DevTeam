@@ -183,7 +183,12 @@ fun AIDevTeamApp() {
                     val result = withContext(Dispatchers.IO) {
                         archiveService.exportProject(projectId, uri)
                     }
-                    workspaceBuildMessage = "${result.fileCount} فایل در آرشیو ZIP ذخیره شد (${LocalModelCatalog.formatBytes(result.totalBytes)})."
+                    workspaceBuildMessage = buildString {
+                        append("${result.fileCount} فایل در آرشیو ZIP ذخیره شد (${LocalModelCatalog.formatBytes(result.totalBytes)}).")
+                        if (result.skippedSensitiveFiles > 0) {
+                            append(" ${result.skippedSensitiveFiles} فایل حساس برای جلوگیری از نشت اطلاعات، از آرشیو حذف شد.")
+                        }
+                    }
                     workspaceBuildError = false
                 } catch (error: Exception) {
                     workspaceBuildMessage = error.message ?: "خروجی گرفتن از پروژه ناموفق بود."
