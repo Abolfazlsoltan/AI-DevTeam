@@ -20,7 +20,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
@@ -358,9 +357,11 @@ class GitHubApiClient {
         ).get().build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return "دریافت لاگ job ناموفق بود (HTTP ${response.code})."
-            val bytes = response.body?.bytes() ?: return "محتوای لاگ خالی بود."
+            val body = response.body ?: return "محتوای لاگ خالی بود."
             val output = StringBuilder()
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            // Stream the archive directly: job logs can be large and should not be
+            // materialized as one ByteArray on a phone with limited RAM.
+            ZipInputStream(body.byteStream()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (!entry.isDirectory && output.length < MAX_LOG_CHARS) {
