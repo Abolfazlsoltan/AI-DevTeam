@@ -110,6 +110,7 @@ import com.aidevteam.offline.LocalModelDownloader
 import com.aidevteam.offline.LocalModelRuntimeHolder
 import com.aidevteam.offline.ModelDownloadProgress
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val title: String) {
@@ -147,6 +148,7 @@ fun AIDevTeamApp() {
     var modelError by remember { mutableStateOf("") }
     var localModelInstalled by remember { mutableStateOf(LocalModelCatalog.isInstalled(context)) }
     var localModelDownloading by remember { mutableStateOf(false) }
+    var localDownloadJob by remember { mutableStateOf<Job?>(null) }
     var localModelProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
     var localModelMessage by remember { mutableStateOf("") }
     var localModelError by remember { mutableStateOf(false) }
@@ -270,6 +272,9 @@ fun AIDevTeamApp() {
 
     fun startProject() {
         val activeToken = token.orEmpty()
+        val orderedModelPool = selectedModels.sortedWith(
+            compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
+        )
         if (selectedModels.isEmpty()) {
             runError = "برای اجرای تیم، دست‌کم یک مدل انتخاب کنید."
             activeTab = AppTab.MODELS
@@ -299,7 +304,7 @@ fun AIDevTeamApp() {
                 val report = AgentOrchestrator(client, localRuntime).runProject(
                     request = projectRequest.trim(),
                     token = activeToken,
-                    modelPool = selectedModels.toList(),
+                    modelPool = orderedModelPool,
                     parallelism = parallelism.toInt(),
                     promptOverrides = prompts,
                     onProgress = { update -> progress[update.role.id] = update }
@@ -315,7 +320,9 @@ fun AIDevTeamApp() {
 
     fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
         val activeToken = token.orEmpty()
-        val modelPool = selectedModels.toList()
+        val modelPool = selectedModels.sortedWith(
+            compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
+        )
         if (modelPool.isEmpty()) {
             workspaceBuildMessage = "ابتدا دست‌کم یک مدل انتخاب کنید."
             workspaceBuildError = true
@@ -433,7 +440,7 @@ fun AIDevTeamApp() {
 
     fun downloadLocalModel() {
         if (localModelDownloading) return
-        scope.launch {
+        localDownloadJob = scope.launch {
             localModelDownloading = true
             localModelProgress = null
             localModelMessage = "در حال آماده‌سازی فضای ذخیره‌سازی..."
@@ -453,8 +460,15 @@ fun AIDevTeamApp() {
                 localModelError = true
             } finally {
                 localModelDownloading = false
+                localDownloadJob = null
             }
         }
+    }
+
+    fun cancelLocalModelDownload() {
+        localDownloadJob?.cancel()
+        localModelMessage = "در حال لغو دانلود و پاک‌سازی فایل موقت..."
+        localModelError = false
     }
 
     fun deleteLocalModel() {
@@ -581,6 +595,7 @@ fun AIDevTeamApp() {
                     localModelMessage = localModelMessage,
                     localModelError = localModelError,
                     onDownloadLocalModel = ::downloadLocalModel,
+                    onCancelLocalModelDownload = ::cancelLocalModelDownload,
                     onDeleteLocalModel = ::deleteLocalModel,
                     onReleaseLocalModel = ::releaseLocalModelFromRam,
                     onToggleLocalModel = {
@@ -915,6 +930,7 @@ private fun ModelsScreen(
     localModelMessage: String,
     localModelError: Boolean,
     onDownloadLocalModel: () -> Unit,
+    onCancelLocalModelDownload: () -> Unit,
     onDeleteLocalModel: () -> Unit,
     onReleaseLocalModel: () -> Unit,
     onToggleLocalModel: () -> Unit
@@ -1014,16 +1030,16 @@ private fun ModelsScreen(
                             }
                         }
                     } else {
-                        Button(
-                            onClick = onDownloadLocalModel,
-                            enabled = !localModelDownloading,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (localModelDownloading) {
-                                CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text("در حال دانلود...")
-                            } else {
+                        if (localModelDownloading) {
+                            OutlinedButton(
+                                onClick = onCancelLocalModelDownload,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("لغو دانلود") }
+                        } else {
+                            Button(
+                                onClick = onDownloadLocalModel,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Icon(Icons.Default.Download, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("دانلود مدل آفلاین · ۳۲۸ MB")
