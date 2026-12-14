@@ -453,7 +453,7 @@ fun AIDevTeamApp() {
                         workspaceBuildError = false
                     }
                 )
-                workspacePendingBatch = result.batch
+                workspacePendingBatch = workspaceStore.pendingBatches(project.id).firstOrNull()
                 if (result.batch.status == ChangeBatchStatus.BLOCKED) {
                     workspaceBuildMessage = "بسته تغییرات به دلیل مسیر محرمانه مسدود شد."
                     workspaceBuildError = true
@@ -462,7 +462,7 @@ fun AIDevTeamApp() {
                     workspaceBuildError = false
                 } else {
                     workspaceStore.applyBatch(result.batch.id, approved = false)
-                    workspacePendingBatch = null
+                    workspacePendingBatch = workspaceStore.pendingBatches(project.id).firstOrNull()
                     workspaceReloadKey++
                     workspaceBuildMessage = "${result.batch.changes.size} تغییر کم‌ریسک/متوسط با موفقیت اعمال شد؛ نسخه‌های قبلی نگهداری شدند."
                     workspaceBuildError = false
@@ -604,6 +604,7 @@ fun AIDevTeamApp() {
             when (activeTab) {
                 AppTab.HOME -> HomeScreen(
                     user = hfUser,
+                    localModelSelected = LocalModelCatalog.MODEL_ID in selectedModels,
                     selectedModelCount = selectedModels.size,
                     projectRequest = projectRequest,
                     onRequestChange = { projectRequest = it },
@@ -754,6 +755,7 @@ fun AIDevTeamApp() {
 @Composable
 private fun HomeScreen(
     user: HuggingFaceUser?,
+    localModelSelected: Boolean,
     selectedModelCount: Int,
     projectRequest: String,
     onRequestChange: (String) -> Unit,
@@ -810,7 +812,11 @@ private fun HomeScreen(
                             Icon(Icons.Default.Lan, contentDescription = null, tint = Color(0xFF80E4D9), modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(7.dp))
                             Text(
-                                if (user != null) "متصل به Hugging Face · ${user.username}" else "برای شروع، Hugging Face را متصل کنید",
+                                when {
+                                    user != null -> "متصل به Hugging Face · ${user.username}"
+                                    localModelSelected -> "مدل آفلاین روی گوشی انتخاب شده"
+                                    else -> "برای مدل‌های آنلاین، Hugging Face را متصل کنید"
+                                },
                                 color = Color.White, fontSize = 11.sp
                             )
                         }
@@ -877,7 +883,7 @@ private fun HomeScreen(
                             Text("شروع همکاری متخصصان")
                         }
                     }
-                    if (user == null) {
+                    if (user == null && !localModelSelected) {
                         TextButton(onClick = onGoSettings, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                             Text("اتصال حساب Hugging Face")
                         }
