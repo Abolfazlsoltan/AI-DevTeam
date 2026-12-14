@@ -1,8 +1,4 @@
-name: Android CI
-
-concurrency:
-  group: android-ci-${{ github.ref }}
-  cancel-in-progress: true
+name: Android CI and Signed Releases
 
 on:
   push:
@@ -11,36 +7,139 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: ai-devteam-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+
       - name: Install Android 17 preview SDK
         run: sdkmanager --channel=3 "platforms;android-37.2" "build-tools;37.0.0"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Run unit tests and build Android APK
+
+      - name: Set monotonic Android release version
+        shell: bash
+        run: |
+          echo "APP_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=0.1.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "APP_RELEASE_NOTES=$(git log -1 --pretty=%s)" >> "$GITHUB_ENV"
+
+      - name: Load permanent release signing identity
+        if: github.event_name != 'pull_request'
+        id: signing
+        shell: bash
+        env:
+          AI_DEVTEAM_SIGNING_BUNDLE_BASE64: ${{ secrets.AI_DEVTEAM_SIGNING_BUNDLE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$AI_DEVTEAM_SIGNING_BUNDLE_BASE64" ]]; then
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "Permanent signing secret is not configured; this run will publish CI artifacts only."
+            exit 0
+          fi
+
+          BUNDLE="$RUNNER_TEMP/ai-devteam-signing-bundle.zip"
+          SIGNING_DIR="$RUNNER_TEMP/ai-devteam-signing"
+          mkdir -p "$SIGNING_DIR"
+          printf '%s' "$AI_DEVTEAM_SIGNING_BUNDLE_BASE64" | base64 --decode > "$BUNDLE"
+          unzip -q "$BUNDLE" -d "$SIGNING_DIR"
+          CONFIG="$SIGNING_DIR/signing.json"
+          KEYSTORE="$SIGNING_DIR/ai-devteam-release.jks"
+          test -s "$CONFIG"
+          test -s "$KEYSTORE"
+
+          python - "$CONFIG" "$KEYSTORE" "$GITHUB_ENV" "$GITHUB_OUTPUT" <<'PY'
+          import json, pathlib, sys
+          config = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          values = {
+              "AI_DEVTEAM_KEYSTORE_PATH": sys.argv[2],
+              "AI_DEVTEAM_KEYSTORE_PASSWORD": config["keystore_password"],
+              "AI_DEVTEAM_KEY_ALIAS": config["key_alias"],
+              "AI_DEVTEAM_KEY_PASSWORD": config["key_password"],
+          }
+          with open(sys.argv[3], "a") as env:
+              for key, value in values.items():
+                  if not value or "\n" in value or "\r" in value:
+                      raise SystemExit("Invalid signing bundle configuration.")
+                  if key != "AI_DEVTEAM_KEYSTORE_PATH":
+                      print(f"::add-mask::{value}", flush=True)
+                  env.write(f"{key}={value}\n")
+          with open(sys.argv[4], "a") as output:
+              output.write("has_key=true\n")
+          PY
+
+          chmod 600 "$KEYSTORE"
+          STORE_PASS="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["keystore_password"])' "$CONFIG")"
+          KEY_ALIAS="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["key_alias"])' "$CONFIG")"
+          keytool -list -keystore "$KEYSTORE" -storepass "$STORE_PASS" -alias "$KEY_ALIAS" >/dev/null
+          echo "Permanent AI DevTeam signing identity loaded and verified."
+
+      - name: Run unit tests and build debug verification APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - name: Upload APK
+
+      - name: Build permanently signed release APK
+        if: github.event_name != 'pull_request' && steps.signing.outputs.has_key == 'true'
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify signed APK and prepare update manifest
+        if: github.event_name != 'pull_request' && steps.signing.outputs.has_key == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -F "package: name='com.aidevteam'"
+          mkdir -p dist
+          cp "$APK" dist/AI-DevTeam.apk
+          python scripts/write_update_manifest.py dist/AI-DevTeam.apk
+
+      - name: Upload debug CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ai-devteam-debug-apk
+          name: ai-devteam-debug-preview-${{ github.run_number }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Upload JVM test reports
+          retention-days: 14
+
+      - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ai-devteam-jvm-test-reports
+          name: ai-devteam-jvm-test-reports-${{ github.run_number }}
           path: app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish signed Android release for in-app updates
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.signing.outputs.has_key == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION_NAME }}
+          name: AI DevTeam ${{ env.APP_VERSION_NAME }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/AI-DevTeam.apk
+            dist/AI-DevTeam-update.json
