@@ -147,6 +147,7 @@ fun AIDevTeamApp() {
     var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var appUpdateStatus by remember { mutableStateOf("در حال آماده‌سازی بررسی نسخه...") }
     var appUpdateBusy by remember { mutableStateOf(false) }
+    var showAppUpdatePrompt by remember { mutableStateOf(false) }
 
     fun checkForAppUpdate() {
         if (appUpdateBusy) return
@@ -155,6 +156,7 @@ fun AIDevTeamApp() {
             appUpdateStatus = "در حال بررسی نسخه منتشرشده..."
             try {
                 appUpdateInfo = appUpdateManager.checkForUpdate()
+                showAppUpdatePrompt = appUpdateInfo != null
                 appUpdateStatus = if (appUpdateInfo == null) {
                     "برنامه به‌روز است؛ نسخه فعلی آخرین نسخه منتشرشده است."
                 } else {
@@ -960,6 +962,33 @@ fun AIDevTeamApp() {
                 )
             }
         }
+    }
+
+    if (showAppUpdatePrompt && appUpdateInfo != null) {
+        AlertDialog(
+            onDismissRequest = { showAppUpdatePrompt = false },
+            title = { Text("نسخه جدید AI DevTeam آماده است") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("نسخه فعلی: ${appUpdateInfo?.currentVersion}")
+                    Text("نسخه جدید: ${appUpdateInfo?.latestVersion}")
+                    if (appUpdateInfo?.releaseNotes?.isNotBlank() == true) {
+                        Text("تغییرات: ${appUpdateInfo?.releaseNotes}")
+                    }
+                    Text("برنامه حذف نمی‌شود؛ نصب‌کننده اندروید نسخه فعلی را به‌روزرسانی می‌کند.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAppUpdatePrompt = false
+                    installAppUpdate()
+                }) { Text("دریافت و نصب") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAppUpdatePrompt = false }) { Text("بعداً") }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
     }
 
     editingRole?.let { role ->
