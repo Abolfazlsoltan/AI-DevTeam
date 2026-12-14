@@ -417,12 +417,6 @@ fun AIDevTeamApp() {
             activeTab = AppTab.SETTINGS
             return
         }
-        val files = workspaceStore.listFiles(project.id)
-        if (files.isEmpty()) {
-            workspaceBuildMessage = "پروژه هیچ فایلی برای انتشار ندارد."
-            workspaceBuildError = true
-            return
-        }
         scope.launch {
             remotePublishing = true
             remotePublication = null
@@ -430,6 +424,10 @@ fun AIDevTeamApp() {
             workspaceBuildMessage = "در حال آماده‌سازی شاخه امن GitHub..."
             workspaceBuildError = false
             try {
+                val files = withContext(Dispatchers.IO) {
+                    workspaceStore.listFiles(project.id)
+                }
+                if (files.isEmpty()) throw IllegalStateException("پروژه هیچ فایلی برای انتشار ندارد.")
                 val publication = gitHubClient.publishWorkspace(
                     token = activeToken,
                     repository = repository,
