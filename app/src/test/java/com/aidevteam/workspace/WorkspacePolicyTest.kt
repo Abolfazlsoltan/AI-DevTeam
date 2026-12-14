@@ -72,6 +72,10 @@ class WorkspacePolicyTest {
         )
         assertEquals(
             ReviewRisk.HIGH,
+            WorkspacePolicy.classify(change(".github/workflows/android.yml"), 1)
+        )
+        assertEquals(
+            ReviewRisk.HIGH,
             WorkspacePolicy.classify(change("README.md", FileOperation.DELETE), 1)
         )
         assertEquals(
@@ -104,6 +108,15 @@ class WorkspacePolicyTest {
         assertTrue(WorkspacePolicy.requiresApproval(listOf(high)))
         assertFalse(WorkspacePolicy.containsBlockedChange(listOf(high)))
         assertTrue(WorkspacePolicy.containsBlockedChange(listOf(critical)))
+    }
+
+    @Test
+    fun staleFileProposalsCannotOverwriteNewerVersions() {
+        assertTrue(WorkspacePolicy.expectedVersionMatches(3, 3))
+        assertFalse(WorkspacePolicy.expectedVersionMatches(4, 3))
+        // Legacy proposals without a recorded version remain applicable only when
+        // the caller deliberately accepts the compatibility path.
+        assertTrue(WorkspacePolicy.expectedVersionMatches(4, null))
     }
 
     @Test
