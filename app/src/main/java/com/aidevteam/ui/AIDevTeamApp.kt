@@ -464,17 +464,6 @@ fun AIDevTeamApp() {
         }
     }
 
-    fun requestFixForRemoteFailure(project: WorkspaceProject) {
-        val result = remoteCheckResult
-        if (result?.state != GitHubCheckState.FAILED) return
-        val prompt = buildString {
-            append("CI در GitHub برای commit منتشرشده ناموفق شد. لطفاً گزارش متخصصان و لاگ واقعی را بررسی کن و فقط تغییرات لازم برای رفع خطا را پیشنهاد بده.\n\n")
-            append("نتیجه: ").append(result.message).append("\n\n")
-            append("لاگ‌های خطا:\n").append(result.failureLog.take(18_000))
-        }
-        startWorkspaceBuild(project, prompt)
-    }
-
     fun openRemoteLink(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -625,6 +614,17 @@ fun AIDevTeamApp() {
                 workspaceBuildRunning = false
             }
         }
+    }
+
+    fun requestFixForRemoteFailure(project: WorkspaceProject) {
+        val result = remoteCheckResult
+        if (result?.state != GitHubCheckState.FAILED) return
+        val prompt = buildString {
+            append("CI در GitHub برای commit منتشرشده ناموفق شد. لطفاً گزارش متخصصان و لاگ واقعی را بررسی کن و فقط تغییرات لازم برای رفع خطا را پیشنهاد بده.\n\n")
+            append("نتیجه: ").append(result.message).append("\n\n")
+            append("لاگ‌های خطا:\n").append(result.failureLog.take(18_000))
+        }
+        startWorkspaceBuild(project, prompt)
     }
 
     fun approveWorkspaceBatch(batchId: String) {
@@ -1397,6 +1397,7 @@ private fun SettingsScreen(
     onConnectGitHub: () -> Unit,
     onDisconnectGitHub: () -> Unit
 ) {
+    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
