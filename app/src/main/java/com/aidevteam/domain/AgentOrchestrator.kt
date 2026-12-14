@@ -61,13 +61,15 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
             Result.failure(error)
         }
         val fallbackRoles = SpecialistRegistry.chooseFor(request)
-        val roles = plannerResult.getOrNull()
-            ?.let { parseSpecialistIds(it) }
-            ?.mapNotNull { SpecialistRegistry.byId(it) }
-            ?.filter { it.id != "manager" }
-            ?.distinctBy { it.id }
-            ?.take(8)
-            ?.takeIf { it.size >= 2 }
+        val plannedIds = plannerResult.getOrNull()
+            ?.let { raw -> runCatching { parseSpecialistIds(raw) }.getOrNull() }
+            .orEmpty()
+        val roles = plannedIds
+            .mapNotNull { SpecialistRegistry.byId(it) }
+            .filter { it.id != "manager" }
+            .distinctBy { it.id }
+            .take(8)
+            .takeIf { it.size >= 2 }
             ?: fallbackRoles
 
         val plannerNote = if (plannerResult.isSuccess) {
