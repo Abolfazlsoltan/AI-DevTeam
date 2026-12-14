@@ -54,8 +54,13 @@ class WorkspaceStore(context: Context) {
         requireProject(root, projectId)
         val files = filesFor(root, projectId).toMutableList()
         val previous = files.firstOrNull { it.path == path }
-        if (previous == null) require(files.size < WorkspacePolicy.MAX_FILES_PER_PROJECT) {
-            "تعداد فایل‌های پروژه به سقف مجاز رسیده است."
+        if (previous == null) {
+            require(files.size < WorkspacePolicy.MAX_FILES_PER_PROJECT) {
+                "تعداد فایل‌های پروژه به سقف مجاز رسیده است."
+            }
+            require(files.none { it.path.equals(path, ignoreCase = true) }) {
+                "فایلی با همین نام (با تفاوت حروف بزرگ/کوچک) در پروژه وجود دارد."
+            }
         }
         val total = WorkspacePolicy.calculateProjectBytes(files) -
             (previous?.content?.toByteArray(Charsets.UTF_8)?.size ?: 0) +
@@ -106,7 +111,7 @@ class WorkspaceStore(context: Context) {
             if (change.operation != FileOperation.DELETE) validateContent(change.content)
             change.copy(path = path)
         }
-        require(normalized.map { it.path }.distinct().size == normalized.size) {
+        require(normalized.map { it.path.lowercase() }.distinct().size == normalized.size) {
             "یک فایل در یک مرحله چند بار تغییر داده شده است."
         }
         val current = filesFor(root, projectId).associateBy { it.path }
