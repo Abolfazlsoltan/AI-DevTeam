@@ -148,8 +148,52 @@ private data class ChatMessage(
     val content: String
 )
 
-private fun loadChatMessages(preferences: android.content.SharedPreferences): List<ChatMessage> {
-    val raw = preferences.getString("chat_messages", null) ?: return emptyList()
+private data class ChatConversation(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<ChatMessage>
+)
+
+private fun loadChatConversations(preferences: android.content.SharedPreferences): List<ChatConversation> {
+    val raw = preferences.getString("chat_conversations", null)
+    if (raw.isNullOrBlank()) {
+        val legacy = preferences.getString("chat_messages", null) ?: return emptyList()
+        val messages = decodeChatMessages(legacy)
+        if (messages.isEmpty()) return emptyList()
+        val firstPrompt = messages.firstOrNull { it.fromUser }?.content.orEmpty()
+        return listOf(
+            ChatConversation(
+                id = UUID.randomUUID().toString(),
+                title = firstPrompt.take(42).ifBlank { "گفتگوی قبلی" },
+                updatedAt = System.currentTimeMillis(),
+                messages = messages
+            )
+        )
+    }
+    return runCatching {
+        val array = org.json.JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val messages = decodeChatMessages(item.optJSONArray("messages")?.toString().orEmpty())
+                if (messages.isNotEmpty()) {
+                    add(
+                        ChatConversation(
+                            id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            title = item.optString("title").ifBlank { "گفتگوی جدید" },
+                            updatedAt = item.optLong("updated_at", 0L),
+                            messages = messages
+                        )
+                    )
+                }
+            }
+        }.sortedByDescending { it.updatedAt }
+    }.getOrDefault(emptyList())
+}
+
+private fun decodeChatMessages(raw: String): List<ChatMessage> {
+    if (raw.isBlank()) return emptyList()
     return runCatching {
         val array = org.json.JSONArray(raw)
         buildList {
@@ -170,20 +214,30 @@ private fun loadChatMessages(preferences: android.content.SharedPreferences): Li
     }.getOrDefault(emptyList())
 }
 
-private fun saveChatMessages(
+private fun saveChatConversations(
     preferences: android.content.SharedPreferences,
-    messages: List<ChatMessage>
+    conversations: List<ChatConversation>
 ) {
     val array = org.json.JSONArray()
-    messages.takeLast(120).forEach { message ->
+    conversations.sortedByDescending { it.updatedAt }.take(40).forEach { conversation ->
+        val messages = org.json.JSONArray()
+        conversation.messages.takeLast(120).forEach { message ->
+            messages.put(
+                org.json.JSONObject()
+                    .put("id", message.id)
+                    .put("from_user", message.fromUser)
+                    .put("content", message.content)
+            )
+        }
         array.put(
             org.json.JSONObject()
-                .put("id", message.id)
-                .put("from_user", message.fromUser)
-                .put("content", message.content)
+                .put("id", conversation.id)
+                .put("title", conversation.title)
+                .put("updated_at", conversation.updatedAt)
+                .put("messages", messages)
         )
     }
-    preferences.edit().putString("chat_messages", array.toString()).apply()
+    preferences.edit().putString("chat_conversations", array.toString()).apply()
 }
 
 @Composable
@@ -250,11 +304,16 @@ fun AIDevTeamApp() {
     var activeTab by rememberSaveable { mutableStateOf(AppTab.CHAT) }
     var menuExpanded by remember { mutableStateOf(false) }
     var chatDraft by rememberSaveable { mutableStateOf("") }
-    val chatMessages = remember {
-        androidx.compose.runtime.mutableStateListOf<ChatMessage>().apply {
-            addAll(loadChatMessages(preferences))
+    val conversations = remember {
+        androidx.compose.runtime.mutableStateListOf<ChatConversation>().apply {
+            addAll(loadChatConversations(preferences))
         }
     }
+    var activeConversationId by rememberSaveable {
+        mutableStateOf(preferences.getString("active_chat_id", null))
+    }
+    val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
+    val chatMessages = activeConversation?.messages.orEmpty()
     var token by remember { mutableStateOf(tokenStore.read()) }
     var hfUser by remember { mutableStateOf<HuggingFaceUser?>(null) }
     var gitHubToken by remember { mutableStateOf(gitHubTokenStore.read()) }
@@ -490,10 +549,54 @@ fun AIDevTeamApp() {
         }
     }
 
-    fun addChatMessage(fromUser: Boolean, content: String) {
+    fun createNewChat(): String {
+        val id = UUID.randomUUID().toString()
+        val conversation = ChatConversation(
+            id = id,
+            title = "گفتگوی جدید",
+            updatedAt = System.currentTimeMillis(),
+            messages = emptyList()
+        )
+        conversations.add(0, conversation)
+        activeConversationId = id
+        preferences.edit().putString("active_chat_id", id).apply()
+        activeTab = AppTab.CHAT
+        chatDraft = ""
+        return id
+    }
+
+    fun selectChat(conversationId: String) {
+        if (conversations.none { it.id == conversationId }) return
+        activeConversationId = conversationId
+        preferences.edit().putString("active_chat_id", conversationId).apply()
+        activeTab = AppTab.CHAT
+        menuExpanded = false
+        chatDraft = ""
+    }
+
+    fun addChatMessage(fromUser: Boolean, content: String, targetConversationId: String? = null) {
         if (content.isBlank()) return
-        chatMessages.add(ChatMessage(UUID.randomUUID().toString(), fromUser, content.trim()))
-        saveChatMessages(preferences, chatMessages)
+        val conversationId = targetConversationId
+            ?: activeConversationId?.takeIf { id -> conversations.any { it.id == id } }
+            ?: createNewChat()
+        val index = conversations.indexOfFirst { it.id == conversationId }
+        if (index < 0) return
+        val conversation = conversations[index]
+        val message = ChatMessage(UUID.randomUUID().toString(), fromUser, content.trim())
+        val nextMessages = conversation.messages + message
+        val firstUserMessage = nextMessages.firstOrNull { it.fromUser }?.content.orEmpty()
+        val title = if (conversation.title == "گفتگوی جدید" && fromUser) {
+            firstUserMessage.replace("\\n", " ").take(42)
+        } else conversation.title
+        conversations[index] = conversation.copy(
+            title = title.ifBlank { "گفتگوی جدید" },
+            updatedAt = System.currentTimeMillis(),
+            messages = nextMessages.takeLast(120)
+        )
+        val ordered = conversations.sortedByDescending { it.updatedAt }
+        conversations.clear()
+        conversations.addAll(ordered.take(40))
+        saveChatConversations(preferences, conversations)
     }
 
     fun publishWorkspaceToGitHub(project: WorkspaceProject) {
@@ -572,10 +675,14 @@ fun AIDevTeamApp() {
     fun startProject(rawRequest: String) {
         val request = rawRequest.trim()
         if (request.isBlank() || projectRunning) return
-        val previousContext = chatMessages.takeLast(16).joinToString("\n") { message ->
-            "${if (message.fromUser) "کاربر" else "مدیر"}: ${message.content}"
-        }
-        addChatMessage(fromUser = true, content = request)
+        val requestConversationId = activeConversationId
+            ?.takeIf { id -> conversations.any { it.id == id } }
+            ?: createNewChat()
+        val previousContext = conversations.firstOrNull { it.id == requestConversationId }
+            ?.messages.orEmpty().takeLast(16).joinToString("\n") { message ->
+                "${if (message.fromUser) "کاربر" else "مدیر"}: ${message.content}"
+            }
+        addChatMessage(fromUser = true, content = request, targetConversationId = requestConversationId)
         chatDraft = ""
 
         val activeToken = token.orEmpty()
@@ -583,16 +690,16 @@ fun AIDevTeamApp() {
             compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
         )
         if (selectedModels.isEmpty()) {
-            addChatMessage(false, "برای شروع، از منوی برنامه وارد «کتابخانه مدل‌ها» شو و یک مدل را انتخاب کن.")
+            addChatMessage(false, "برای شروع، از منوی برنامه وارد «کتابخانه مدل‌ها» شو و یک مدل را انتخاب کن.", requestConversationId)
             return
         }
         val needsOnline = selectedModels.any { it != LocalModelCatalog.MODEL_ID }
         if (needsOnline && token.isNullOrBlank()) {
-            addChatMessage(false, "برای استفاده از مدل‌های آنلاین، ابتدا افزونه Hugging Face را از تنظیمات متصل کن.")
+            addChatMessage(false, "برای استفاده از مدل‌های آنلاین، ابتدا افزونه Hugging Face را از تنظیمات متصل کن.", requestConversationId)
             return
         }
         if (LocalModelCatalog.MODEL_ID in selectedModels && !LocalModelCatalog.isInstalled(context)) {
-            addChatMessage(false, "مدل آفلاین انتخاب‌شده هنوز نصب نشده است. آن را از کتابخانه مدل‌ها دریافت کن.")
+            addChatMessage(false, "مدل آفلاین انتخاب‌شده هنوز نصب نشده است. آن را از کتابخانه مدل‌ها دریافت کن.", requestConversationId)
             return
         }
 
@@ -617,11 +724,12 @@ fun AIDevTeamApp() {
                     promptOverrides = prompts,
                     onProgress = { update -> progress[update.role.id] = update }
                 )
-                addChatMessage(fromUser = false, content = report.finalReport)
+                addChatMessage(fromUser = false, content = report.finalReport, targetConversationId = requestConversationId)
             } catch (error: Exception) {
                 addChatMessage(
                     fromUser = false,
-                    content = "متأسفم، انجام این درخواست با مشکل روبه‌رو شد. ${error.message ?: "لطفاً دوباره تلاش کن."}"
+                    content = "متأسفم، انجام این درخواست با مشکل روبه‌رو شد. ${error.message ?: "لطفاً دوباره تلاش کن."}",
+                    targetConversationId = requestConversationId
                 )
             } finally {
                 projectRunning = false
@@ -855,13 +963,25 @@ fun AIDevTeamApp() {
                             leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
-                                activeTab = AppTab.CHAT
-                                chatDraft = ""
-                                chatMessages.clear()
-                                saveChatMessages(preferences, chatMessages)
+                                createNewChat()
                             }
                         )
-                        HorizontalDivider()
+                        if (conversations.isNotEmpty()) {
+                            HorizontalDivider()
+                            conversations.take(12).forEach { conversation ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            conversation.title,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    onClick = { selectChat(conversation.id) }
+                                )
+                            }
+                            HorizontalDivider()
+                        }
                         DropdownMenuItem(
                             text = { Text("فضای کار") },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
@@ -898,15 +1018,17 @@ fun AIDevTeamApp() {
                         fontWeight = FontWeight.SemiBold
                     )
                     if (activeTab == AppTab.CHAT) {
-                        Text("گفت‌وگو با مدیر تیم", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            activeConversation?.title ?: "گفت‌وگو با مدیر تیم",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 if (activeTab == AppTab.CHAT) {
-                    IconButton(onClick = {
-                        chatDraft = ""
-                        chatMessages.clear()
-                        saveChatMessages(preferences, chatMessages)
-                    }) {
+                    IconButton(onClick = { createNewChat() }) {
                         Icon(Icons.Default.Add, contentDescription = "گفتگوی جدید")
                     }
                 }
