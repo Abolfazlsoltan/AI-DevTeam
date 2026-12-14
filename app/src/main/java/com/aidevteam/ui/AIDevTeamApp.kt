@@ -1356,7 +1356,6 @@ private fun ModelsScreen(
     onReleaseLocalModel: () -> Unit,
     onToggleLocalModel: () -> Unit
 ) {
-    val memoryStatus = LocalModelCatalog.memoryStatus(LocalContext.current)
     val availableModels = buildList {
         addAll(models)
         if (localModelInstalled) {
@@ -1422,25 +1421,6 @@ private fun ModelsScreen(
                             )
                         }
                     }
-                    Text(
-                        "دانلود حدود ۳۲۸ مگابایت؛ پنجره متن ۴۰۹۶ توکن. برای اجرا به حافظه RAM بیشتری از اندازه فایل نیاز دارد و روی گوشی‌های ضعیف ممکن است کند یا ناموفق باشد.",
-                        fontSize = 11.sp,
-                        lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "RAM آزاد فعلی: ${LocalModelCatalog.formatBytes(memoryStatus.availableBytes)} از ${LocalModelCatalog.formatBytes(memoryStatus.totalBytes)}",
-                        fontSize = 10.sp,
-                        color = if (memoryStatus.canAttemptInference) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
-                    )
-                    if (!memoryStatus.canAttemptInference) {
-                        Text(
-                            "فعلاً اجرای مدل به‌دلیل RAM آزاد کم یا وضعیت هشدار حافظه متوقف خواهد شد؛ فایل مدل حذف نمی‌شود.",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.error,
-                            lineHeight = 16.sp
-                        )
-                    }
                     if (localModelDownloading) {
                         LinearProgressIndicator(
                             progress = { localModelProgress },
@@ -1493,16 +1473,6 @@ private fun ModelsScreen(
         if (error.isNotBlank()) {
             item { Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
         }
-        if (!isConnected && models.isEmpty()) {
-            item {
-                Text(
-                    "برای مدل‌های آنلاین، حساب Hugging Face لازم است؛ مدل آفلاین نصب‌شده بدون ورود هم قابل استفاده است.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-            }
-        }
         items(filtered, key = { it.id }) { model ->
             val selected = model.id in selectedModels
             Row(
@@ -1532,9 +1502,6 @@ private fun ModelsScreen(
             )
             Button(onClick = onAddManualModel, enabled = manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
         }
-        item {
-            Text("توجه: متن‌باز یا قابل‌دسترسی بودن یک مدل به معنی رایگان بودن اجرای آن نیست؛ هزینه و محدودیت هر ارائه‌دهنده از حساب Hugging Face پیروی می‌کند.", fontSize = 11.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
@@ -1546,23 +1513,14 @@ private fun SettingsScreen(
     onCheckForAppUpdate: () -> Unit,
     onInstallAppUpdate: () -> Unit,
     username: String?,
-    clientId: String,
-    onClientIdChange: (String) -> Unit,
-    manualToken: String,
-    onManualTokenChange: (String) -> Unit,
     authMessage: String,
     authError: Boolean,
     authLoading: Boolean,
     deviceAuthorization: DeviceAuthorization?,
-    onOpenOAuthSettings: () -> Unit,
     onStartOAuth: () -> Unit,
-    onConnectToken: () -> Unit,
     onDisconnect: () -> Unit,
-    parallelism: Float,
-    onParallelismChange: (Float) -> Unit,
     gitHubUsername: String?,
-    gitHubTokenInput: String,
-    onGitHubTokenChange: (String) -> Unit,
+    gitHubDeviceAuthorization: GitHubDeviceAuthorization?,
     gitHubRepository: String,
     onGitHubRepositoryChange: (String) -> Unit,
     gitHubMessage: String,
@@ -1571,13 +1529,12 @@ private fun SettingsScreen(
     onConnectGitHub: () -> Unit,
     onDisconnectGitHub: () -> Unit
 ) {
-    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { ScreenHeading("تنظیمات", "اتصال امن سرویس‌ها و کنترل اجرای تیم") }
+        item { ScreenHeading("افزونه‌ها", "سرویس‌هایی که مدیر برای انجام کارها استفاده می‌کند") }
         item {
             AppUpdateCard(
                 updateInfo = appUpdateInfo,
@@ -1588,81 +1545,91 @@ private fun SettingsScreen(
             )
         }
         item {
-            Card(shape = RoundedCornerShape(21.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color(0xFFFFD166).copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                            Text("🤗", fontSize = 23.sp)
-                        }
+                        Text("🤗", fontSize = 25.sp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Hugging Face", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(username?.let { "متصل با حساب $it" } ?: "حساب هنوز متصل نشده", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Hugging Face", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                username?.let { "متصل به‌عنوان $it" } ?: "مدل‌های هوش مصنوعی",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (username != null) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        if (username != null) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        }
                     }
-                    if (username != null) {
-                        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
-                    } else {
-                        Text("روش اول: ورود رسمی با کد دستگاه", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text("در تنظیمات Hugging Face یک OAuth App عمومی (بدون Client Secret) بساز و مجوز inference-api را برای آن فعال کن. سپس Client ID را اینجا قرار بده.", fontSize = 11.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedTextField(
-                            value = clientId,
-                            onValueChange = onClientIdChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("OAuth Client ID") }
-                        )
-                        Button(onClick = onStartOAuth, enabled = !authLoading && clientId.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                            if (authLoading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                            else Icon(Icons.Default.Key, contentDescription = null)
+                    if (username == null) {
+                        Button(
+                            onClick = onStartOAuth,
+                            enabled = !authLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (authLoading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("ورود با Hugging Face")
+                            Text("اتصال Hugging Face")
                         }
-                        TextButton(
-                            onClick = onOpenOAuthSettings,
-                            modifier = Modifier.align(Alignment.End)
-                        ) { Text("ساخت OAuth App از تنظیمات HF", color = MaterialTheme.colorScheme.primary) }
-                        Text("روش دوم: توکن دسترسی شخصی", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        OutlinedTextField(
-                            value = manualToken,
-                            onValueChange = onManualTokenChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("HF access token") },
-                            placeholder = { Text("hf_…") },
-                            visualTransformation = PasswordVisualTransformation()
-                        )
-                        OutlinedButton(onClick = onConnectToken, enabled = !authLoading && manualToken.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                            Text("بررسی و ذخیره توکن")
+                    } else {
+                        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
+                            Text("قطع اتصال")
                         }
                     }
                     if (deviceAuthorization != null) {
-                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                            Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("کد تأیید شما", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 11.sp)
-                                Text(deviceAuthorization.userCode, color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                                Text("در صفحه‌ای که باز شده کد را وارد و دسترسی را تأیید کن.", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 11.sp)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text("کد تأیید", fontSize = 11.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text(
+                                    deviceAuthorization.userCode,
+                                    fontSize = 25.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 3.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    "پس از تأیید در مرورگر، اتصال خودکار کامل می‌شود.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
                             }
                         }
                     }
-                    AnimatedVisibility(authMessage.isNotBlank()) {
-                        Text(authMessage, fontSize = 11.sp, color = if (authError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, lineHeight = 18.sp)
+                    if (authMessage.isNotBlank()) {
+                        Text(
+                            authMessage,
+                            fontSize = 11.sp,
+                            color = if (authError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                        )
                     }
                 }
             }
         }
         item {
-            Card(shape = RoundedCornerShape(21.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("GitHub · اجرای واقعی CI", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("GitHub", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                gitHubUsername?.let { "متصل با حساب $it" } ?: "برای انتشار شاخه و دریافت نتیجه Actions",
-                                fontSize = 10.sp,
+                                gitHubUsername?.let { "متصل به‌عنوان $it" } ?: "مخزن‌ها و اجرای بررسی‌های کد",
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1670,31 +1637,16 @@ private fun SettingsScreen(
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         }
                     }
-                    Text(
-                        "یک Fine-grained Personal Access Token بساز و فقط به مخزن موردنظر دسترسی بده: Contents (Read and write)، Pull requests (Read and write)، Actions (Read-only). Metadata (Read-only) نیز لازم است.",
-                        fontSize = 11.sp,
-                        lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     if (gitHubUsername == null) {
-                        OutlinedTextField(
-                            value = gitHubTokenInput,
-                            onValueChange = onGitHubTokenChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("GitHub fine-grained token") },
-                            placeholder = { Text("github_pat_…") },
-                            visualTransformation = PasswordVisualTransformation()
-                        )
                         Button(
                             onClick = onConnectGitHub,
-                            enabled = !gitHubLoading && gitHubTokenInput.isNotBlank(),
+                            enabled = !gitHubLoading,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (gitHubLoading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.Key, contentDescription = null)
+                            else Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("بررسی و ذخیره امن توکن GitHub")
+                            Text("اتصال GitHub")
                         }
                     } else {
                         OutlinedTextField(
@@ -1702,49 +1654,50 @@ private fun SettingsScreen(
                             onValueChange = onGitHubRepositoryChange,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            label = { Text("مخزن مقصد (owner/repository)") },
-                            placeholder = { Text("username/my-project") }
+                            label = { Text("مخزن پیش‌فرض") },
+                            placeholder = { Text("owner/repository") }
                         )
                         OutlinedButton(onClick = onDisconnectGitHub, modifier = Modifier.fillMaxWidth()) {
-                            Text("قطع اتصال GitHub")
+                            Text("قطع اتصال")
+                        }
+                    }
+                    if (gitHubDeviceAuthorization != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text("کد تأیید", fontSize = 11.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text(
+                                    gitHubDeviceAuthorization.userCode,
+                                    fontSize = 25.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 3.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    "پس از تأیید در مرورگر، اتصال خودکار کامل می‌شود.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     }
                     if (gitHubMessage.isNotBlank()) {
                         Text(
                             gitHubMessage,
                             fontSize = 11.sp,
-                            color = if (gitHubError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                            lineHeight = 18.sp
+                            color = if (gitHubError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                         )
                     }
-                    TextButton(
-                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/personal-access-tokens/new"))) },
-                        modifier = Modifier.align(Alignment.End)
-                    ) { Text("ساخت Fine-grained token") }
-                }
-            }
-        }
-        item {
-            Card(shape = RoundedCornerShape(21.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("اجرای هم‌زمان متخصصان", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text("${parallelism.toInt()} درخواست هم‌زمان", color = MaterialTheme.colorScheme.secondary, fontSize = 13.sp)
-                    Slider(value = parallelism, onValueChange = onParallelismChange, valueRange = 1f..10f, steps = 8)
-                    Text("عدد بالاتر می‌تواند سرعت را افزایش دهد، اما ممکن است با محدودیت نرخ یا هزینه ارائه‌دهنده روبه‌رو شود.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 18.sp)
-                }
-            }
-        }
-        item {
-            Card(shape = RoundedCornerShape(21.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("امنیت و حریم خصوصی", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text("توکن در فضای خصوصی برنامه و با کلید AES در Android Keystore رمزگذاری می‌شود. کلید یا توکن داخل کد منبع قرار نمی‌گیرد. متن درخواست‌ها برای اجرای مدل به سرویس‌دهنده انتخاب‌شده ارسال می‌شود.", fontSize = 11.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
-
 
 @Composable
 private fun AppUpdateCard(
