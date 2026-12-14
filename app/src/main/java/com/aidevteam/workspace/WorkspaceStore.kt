@@ -1,15 +1,22 @@
 package com.aidevteam.workspace
 
 import android.content.Context
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 
 /**
  * App-private local workspace. Multi-file agent proposals are validated,
  * reviewed and committed as one stored snapshot; paths never escape this store.
  */
 class WorkspaceStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("workspace_database", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val legacyPrefs = appContext.getSharedPreferences("workspace_database", Context.MODE_PRIVATE)
+    private val workspaceDirectory = File(appContext.filesDir, "workspace").apply { mkdirs() }
+    private val atomicDatabase = AtomicFile(File(workspaceDirectory, "workspace-database.json"))
     private val lock = Any()
 
     fun createProject(name: String, description: String = ""): WorkspaceProject = mutate { root ->
@@ -299,15 +306,61 @@ class WorkspaceStore(context: Context) {
     private fun <T> mutate(block: (JSONObject) -> T): T = synchronized(lock) {
         val root = load()
         val result = block(root)
-        check(prefs.edit().putString(DATABASE, root.toString()).commit()) {
-            "ذخیره فضای کاری در حافظه دستگاه ناموفق بود."
-        }
+        root.put("schemaVersion", STORAGE_SCHEMA_VERSION)
+        persist(root)
         result
     }
 
     private fun load(): JSONObject {
-        val json = prefs.getString(DATABASE, null)
-        return if (json.isNullOrBlank()) JSONObject() else runCatching { JSONObject(json) }.getOrElse { JSONObject() }
+        val stored = try {
+            atomicDatabase.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (error: Exception) {
+            throw IOException("پایگاه فضای کاری قابل خواندن نیست؛ برای جلوگیری از حذف داده، بازنشانی خودکار انجام نشد.", error)
+        }
+
+        if (!stored.isNullOrBlank()) {
+            val root = try {
+                JSONObject(stored)
+            } catch (error: Exception) {
+                throw IOException("ساختار پایگاه فضای کاری خراب است؛ فایل اصلی حفظ شد.", error)
+            }
+            if (root.optInt("schemaVersion", 0) > STORAGE_SCHEMA_VERSION) {
+                throw IOException("نسخه پایگاه داده از نسخه این برنامه جدیدتر است؛ ابتدا برنامه را به‌روزرسانی کن.")
+            }
+            return root
+        }
+
+        // One-time migration from the earlier SharedPreferences-based store.
+        val legacy = legacyPrefs.getString(LEGACY_DATABASE_KEY, null)
+        if (!legacy.isNullOrBlank()) {
+            val root = try {
+                JSONObject(legacy)
+            } catch (error: Exception) {
+                throw IOException("نسخه قدیمی فضای کاری قابل بازیابی نیست؛ داده اصلی حذف نشد.", error)
+            }
+            root.put("schemaVersion", STORAGE_SCHEMA_VERSION)
+            persist(root)
+            check(legacyPrefs.edit().remove(LEGACY_DATABASE_KEY).commit()) {
+                "انتقال فضای کاری کامل شد اما پاک‌سازی داده موقت انجام نشد."
+            }
+            return root
+        }
+        return JSONObject().put("schemaVersion", STORAGE_SCHEMA_VERSION)
+    }
+
+    private fun persist(root: JSONObject) {
+        val output = atomicDatabase.startWrite()
+        try {
+            output.write(root.toString().toByteArray(Charsets.UTF_8))
+            output.flush()
+            output.fd.sync()
+            atomicDatabase.finishWrite(output)
+        } catch (error: Exception) {
+            atomicDatabase.failWrite(output)
+            throw IOException("ذخیره اتمیک فضای کاری ناموفق بود؛ نسخه قبلی حفظ شد.", error)
+        }
     }
 
     private fun trimArray(array: JSONArray, max: Int): JSONArray {
@@ -380,7 +433,8 @@ class WorkspaceStore(context: Context) {
     private fun JSONArray?.orEmpty(): JSONArray = this ?: JSONArray()
 
     private companion object {
-        const val DATABASE = "workspace_json_v1"
+        const val STORAGE_SCHEMA_VERSION = 1
+        const val LEGACY_DATABASE_KEY = "workspace_json_v1"
         const val PROJECTS = "projects"
         const val FILES = "files"
         const val REVISIONS = "revisions"
