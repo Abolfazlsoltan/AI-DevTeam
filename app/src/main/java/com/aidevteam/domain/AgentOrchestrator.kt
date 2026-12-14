@@ -45,14 +45,20 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
             حداقل دو نقش و حداکثر هشت نقش انتخاب کن. نقش manager را در فهرست نیاور.
         """.trimIndent()
 
-        val plannerResult = runCatching {
-            client.chatCompletion(
-                token = token,
-                model = managerModel,
-                systemPrompt = managerSystemPrompt,
-                userPrompt = planningPrompt,
-                maxTokens = 500
+        val plannerResult: Result<String> = try {
+            Result.success(
+                client.chatCompletion(
+                    token = token,
+                    model = managerModel,
+                    systemPrompt = managerSystemPrompt,
+                    userPrompt = planningPrompt,
+                    maxTokens = 500
+                )
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
         val fallbackRoles = SpecialistRegistry.chooseFor(request)
         val roles = plannerResult.getOrNull()
@@ -61,7 +67,7 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
             ?.filter { it.id != "manager" }
             ?.distinctBy { it.id }
             ?.take(8)
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf { it.size >= 2 }
             ?: fallbackRoles
 
         val plannerNote = if (plannerResult.isSuccess) {
@@ -144,7 +150,7 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
             اگر خروجی یکی از متخصصان ناقص یا نامعتبر است، صریحاً اعلام کن.
         """.trimIndent()
 
-        val finalReport = runCatching {
+        val finalReport = try {
             client.chatCompletion(
                 token = token,
                 model = managerModel,
@@ -152,8 +158,10 @@ class AgentOrchestrator(private val client: HuggingFaceClient) {
                 userPrompt = "درخواست کاربر:\n" + request + "\n\nگزارش متخصصان:\n" + material,
                 maxTokens = 2600
             )
-        }.getOrElse {
-            "گزارش مدیر در مرحله تلفیق تولید نشد: " + it.message + "\n\nخروجی متخصصان:\n" + material
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            "گزارش مدیر در مرحله تلفیق تولید نشد: " + error.message + "\n\nخروجی متخصصان:\n" + material
         }
         onProgress(AgentProgress(manager, managerModel, AgentStatus.COMPLETED, output = "برنامه‌ریزی و داوری پایان یافت."))
         return AgentReport(listOf(AgentProgress(manager, managerModel, AgentStatus.COMPLETED)) + completed, finalReport)
