@@ -75,7 +75,9 @@ fun WorkspaceScreen(
     reloadKey: Int,
     onBuild: (WorkspaceProject, String) -> Unit,
     onApprove: (String) -> Unit,
-    onReject: (String) -> Unit
+    onReject: (String) -> Unit,
+    onExportProject: (WorkspaceProject) -> Unit,
+    onImportProject: (WorkspaceProject) -> Unit
 ) {
     var projects by remember(store) { mutableStateOf(store.listProjects()) }
     var selectedProjectId by rememberSaveable { mutableStateOf("") }
@@ -252,6 +254,20 @@ fun WorkspaceScreen(
                             Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(Modifier.width(7.dp))
                             Text("ساخت فایل جدید")
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onImportProject(currentProject) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("ورود ZIP", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onExportProject(currentProject) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("خروجی ZIP", fontSize = 11.sp)
+                            }
                         }
                     }
                 }
@@ -581,11 +597,14 @@ private fun ChangeReviewCard(
             }
             if (blocked) {
                 Text(
-                    "تغییر فایل محرمانه یا کلید امنیتی به‌صورت خودکار مسدود می‌شود؛ آن را دستی و خارج از پیشنهاد مدل مدیریت کن.",
+                    "تغییر فایل محرمانه یا کلید امنیتی به‌صورت خودکار مسدود می‌شود؛ برای ادامه صف، این بسته را رد کن و فایل را دستی مدیریت کن.",
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 10.sp,
                     lineHeight = 17.sp
                 )
+                OutlinedButton(onClick = onReject, modifier = Modifier.fillMaxWidth()) {
+                    Text("رد این بسته و ادامه بررسی")
+                }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onApprove, modifier = Modifier.weight(1f)) {
