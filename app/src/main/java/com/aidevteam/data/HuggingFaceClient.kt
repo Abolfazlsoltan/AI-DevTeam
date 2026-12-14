@@ -69,10 +69,13 @@ class HuggingFaceClient {
                 .post(body)
                 .header("Accept", "application/json")
                 .build()
-            val response = withContext(Dispatchers.IO) { http.newCall(request).execute() }
-            val text = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrNull()
-            if (response.isSuccessful && json != null && json.has("access_token")) {
+            val responseData = withContext(Dispatchers.IO) {
+                http.newCall(request).execute().use { response ->
+                    Triple(response.code, response.isSuccessful, response.body?.string().orEmpty())
+                }
+            }
+            val json = runCatching { JSONObject(responseData.third) }.getOrNull()
+            if (responseData.second && json != null && json.has("access_token")) {
                 return json.getString("access_token")
             }
             val error = json?.optString("error").orEmpty()
@@ -83,8 +86,8 @@ class HuggingFaceClient {
                 "expired_token" -> throw IOException("کد ورود منقضی شد؛ دوباره تلاش کنید.")
                 else -> {
                     val description = json?.optString("error_description").orEmpty()
-                    if (!response.isSuccessful) {
-                        throw IOException(description.ifBlank { "ورود Hugging Face ناموفق بود (HTTP ${response.code})." })
+                    if (!responseData.second) {
+                        throw IOException(description.ifBlank { "ورود Hugging Face ناموفق بود (HTTP ${responseData.first})." })
                     }
                 }
             }
