@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val hfOAuthClientId = System.getenv("HUGGINGFACE_OAUTH_CLIENT_ID").orEmpty()
+    .replace("\\", "\\\\").replace("\"", "\\\"")
+val githubOAuthClientId = System.getenv("GITHUB_OAUTH_CLIENT_ID").orEmpty()
+    .replace("\\", "\\\\").replace("\"", "\\\"")
+
 android {
     namespace = "com.aidevteam"
     compileSdk {
@@ -39,6 +44,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    defaultConfig {
+        buildConfigField("String", "HUGGINGFACE_OAUTH_CLIENT_ID", "\"$hfOAuthClientId\"")
+        buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
     }
 
     compileOptions {
