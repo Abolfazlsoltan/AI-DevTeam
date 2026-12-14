@@ -3,6 +3,8 @@ package com.aidevteam.workspace
 import com.aidevteam.data.HuggingFaceClient
 import com.aidevteam.domain.SpecialistRegistry
 import org.json.JSONObject
+import com.aidevteam.offline.LocalModelCatalog
+import com.aidevteam.offline.LocalModelRuntime
 import java.io.IOException
 
 data class WorkspaceBuildResult(
@@ -17,7 +19,8 @@ data class WorkspaceBuildResult(
  */
 class WorkspaceBuildService(
     private val client: HuggingFaceClient,
-    private val store: WorkspaceStore
+    private val store: WorkspaceStore,
+    private val localRuntime: LocalModelRuntime? = null
 ) {
     suspend fun proposeChanges(
         projectId: String,
@@ -92,13 +95,20 @@ class WorkspaceBuildService(
         """.trimIndent()
 
         onStatus("متخصص برنامه‌نویس در حال تولید پیشنهاد تغییر فایل‌هاست...")
-        val raw = client.chatCompletion(
-            token = token,
-            model = modelId,
-            systemPrompt = systemPrompt,
-            userPrompt = userPrompt,
-            maxTokens = 6500
-        )
+        val raw = if (modelId == LocalModelCatalog.MODEL_ID) {
+            val runtime = localRuntime
+                ?: throw IllegalStateException("موتور مدل آفلاین راه‌اندازی نشده است.")
+            runtime.complete(systemPrompt = systemPrompt, userPrompt = userPrompt)
+        } else {
+            if (token.isBlank()) throw IllegalStateException("برای مدل آنلاین باید Hugging Face متصل باشد.")
+            client.chatCompletion(
+                token = token,
+                model = modelId,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                maxTokens = 6500
+            )
+        }
 
         onStatus("در حال بررسی مسیرها، حجم فایل‌ها و سطح ریسک تغییرات...")
         val json = extractJson(raw)
