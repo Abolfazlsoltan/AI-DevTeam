@@ -39,3 +39,6 @@ Debug verification remains available without signing secrets:
 ```
 
 A local Release build requires the same keystore and the four environment variables used by the CI workflow. Do not put their values in Gradle files or source control.
+
+
+The permanent signing secret is configured in the repository Actions settings. New main-branch commits now build and publish signed releases automatically.
