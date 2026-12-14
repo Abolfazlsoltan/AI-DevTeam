@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.aidevteam"
     compileSdk = 37
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.aidevteam"
