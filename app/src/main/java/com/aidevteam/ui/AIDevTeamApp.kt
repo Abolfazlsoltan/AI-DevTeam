@@ -29,6 +29,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.text.TextStyle
+import java.util.UUID
+import com.aidevteam.github.GitHubDeviceAuthorization
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Devices
@@ -126,8 +137,52 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class AppTab(val title: String) {
-    HOME("خانه"), WORKSPACE("فضای کار"), TEAM("تیم"), MODELS("مدل‌ها"), SETTINGS("تنظیمات")
+private enum class AppTab {
+    CHAT, WORKSPACE, TEAM, MODELS, SETTINGS
+}
+
+private data class ChatMessage(
+    val id: String,
+    val fromUser: Boolean,
+    val content: String
+)
+
+private fun loadChatMessages(preferences: android.content.SharedPreferences): List<ChatMessage> {
+    val raw = preferences.getString("chat_messages", null) ?: return emptyList()
+    return runCatching {
+        val array = org.json.JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val content = item.optString("content")
+                if (content.isNotBlank()) {
+                    add(
+                        ChatMessage(
+                            id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            fromUser = item.optBoolean("from_user"),
+                            content = content
+                        )
+                    )
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveChatMessages(
+    preferences: android.content.SharedPreferences,
+    messages: List<ChatMessage>
+) {
+    val array = org.json.JSONArray()
+    messages.takeLast(120).forEach { message ->
+        array.put(
+            org.json.JSONObject()
+                .put("id", message.id)
+                .put("from_user", message.fromUser)
+                .put("content", message.content)
+        )
+    }
+    preferences.edit().putString("chat_messages", array.toString()).apply()
 }
 
 @Composable
@@ -147,7 +202,6 @@ fun AIDevTeamApp() {
     var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var appUpdateStatus by remember { mutableStateOf("در حال آماده‌سازی بررسی نسخه...") }
     var appUpdateBusy by remember { mutableStateOf(false) }
-    var showAppUpdatePrompt by remember { mutableStateOf(false) }
 
     fun checkForAppUpdate() {
         if (appUpdateBusy) return
@@ -156,7 +210,6 @@ fun AIDevTeamApp() {
             appUpdateStatus = "در حال بررسی نسخه منتشرشده..."
             try {
                 appUpdateInfo = appUpdateManager.checkForUpdate()
-                showAppUpdatePrompt = appUpdateInfo != null
                 appUpdateStatus = if (appUpdateInfo == null) {
                     "برنامه به‌روز است؛ نسخه فعلی آخرین نسخه منتشرشده است."
                 } else {
@@ -193,12 +246,18 @@ fun AIDevTeamApp() {
         }
     }
 
-    var activeTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var activeTab by rememberSaveable { mutableStateOf(AppTab.CHAT) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var chatDraft by rememberSaveable { mutableStateOf("") }
+    val chatMessages = remember {
+        androidx.compose.runtime.mutableStateListOf<ChatMessage>().apply {
+            addAll(loadChatMessages(preferences))
+        }
+    }
     var token by remember { mutableStateOf(tokenStore.read()) }
     var hfUser by remember { mutableStateOf<HuggingFaceUser?>(null) }
     var gitHubToken by remember { mutableStateOf(gitHubTokenStore.read()) }
     var gitHubUser by remember { mutableStateOf<GitHubUser?>(null) }
-    var gitHubTokenInput by rememberSaveable { mutableStateOf("") }
     var gitHubRepository by rememberSaveable {
         mutableStateOf(preferences.getString("github_repository", "") ?: "")
     }
@@ -208,12 +267,11 @@ fun AIDevTeamApp() {
     var remotePublishing by remember { mutableStateOf(false) }
     var remotePublication by remember { mutableStateOf<GitHubPublication?>(null) }
     var remoteCheckResult by remember { mutableStateOf<GitHubCheckResult?>(null) }
-    var clientId by rememberSaveable { mutableStateOf(preferences.getString("oauth_client_id", "") ?: "") }
-    var manualToken by rememberSaveable { mutableStateOf("") }
     var authMessage by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf(false) }
     var authLoading by remember { mutableStateOf(false) }
     var deviceAuthorization by remember { mutableStateOf<DeviceAuthorization?>(null) }
+    var gitHubDeviceAuthorization by remember { mutableStateOf<GitHubDeviceAuthorization?>(null) }
     var models by remember { mutableStateOf<List<HuggingFaceModel>>(emptyList()) }
     var selectedModels by remember {
         mutableStateOf(preferences.getStringSet("selected_models", emptySet())?.toSet() ?: emptySet())
@@ -232,10 +290,7 @@ fun AIDevTeamApp() {
     var prompts by remember { mutableStateOf(promptStore.loadAll()) }
     var editingRole by remember { mutableStateOf<AgentRole?>(null) }
     var editedPrompt by remember { mutableStateOf("") }
-    var projectRequest by rememberSaveable { mutableStateOf("") }
     var projectRunning by remember { mutableStateOf(false) }
-    var finalReport by remember { mutableStateOf("") }
-    var runError by remember { mutableStateOf("") }
     val progress = remember { mutableStateMapOf<String, AgentProgress>() }
     var workspaceBuildRunning by remember { mutableStateOf(false) }
     var workspaceBuildMessage by remember { mutableStateOf("") }
@@ -307,10 +362,6 @@ fun AIDevTeamApp() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        checkForAppUpdate()
-    }
-
     LaunchedEffect(gitHubToken) {
         val activeToken = gitHubToken
         if (activeToken.isNullOrBlank()) {
@@ -355,60 +406,33 @@ fun AIDevTeamApp() {
         preferences.edit().putStringSet("selected_models", updated).apply()
     }
 
-    fun connectWithToken(candidate: String) {
-        if (candidate.isBlank()) {
-            authMessage = "توکن را وارد کنید."
-            authError = true
-            return
-        }
-        scope.launch {
-            authLoading = true
-            authMessage = "در حال بررسی دسترسی..."
-            authError = false
-            try {
-                val user = client.getCurrentUser(candidate.trim())
-                tokenStore.save(candidate.trim())
-                token = candidate.trim()
-                hfUser = user
-                manualToken = ""
-                authMessage = "اتصال با موفقیت برقرار شد."
-            } catch (error: Exception) {
-                authMessage = error.message ?: "توکن معتبر نیست یا دسترسی کافی ندارد."
-                authError = true
-            } finally {
-                authLoading = false
-            }
-        }
-    }
-
     fun startDeviceLogin() {
-        if (clientId.isBlank()) {
-            authMessage = "ابتدا Client ID اپ OAuth را وارد کنید."
+        val oauthClientId = com.aidevteam.BuildConfig.HUGGINGFACE_OAUTH_CLIENT_ID
+        if (oauthClientId.isBlank()) {
+            authMessage = "اتصال Hugging Face هنوز برای این نسخه فعال نشده است."
             authError = true
             return
         }
-        preferences.edit().putString("oauth_client_id", clientId.trim()).apply()
         scope.launch {
             authLoading = true
-            authMessage = "در حال دریافت کد ورود..."
+            authMessage = "در حال اتصال به Hugging Face..."
             authError = false
             deviceAuthorization = null
             try {
-                val authorization = client.beginDeviceAuthorization(clientId.trim())
+                val authorization = client.beginDeviceAuthorization(oauthClientId)
                 deviceAuthorization = authorization
-                authMessage = "کد را در صفحه Hugging Face تأیید کنید. برنامه منتظر می‌ماند..."
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(authorization.verificationUri))
-                )
-                val accessToken = client.waitForDeviceToken(clientId.trim(), authorization)
+                authMessage = "در صفحه Hugging Face دسترسی را تأیید کن."
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authorization.verificationUri)))
+                val accessToken = client.waitForDeviceToken(oauthClientId, authorization)
                 val user = client.getCurrentUser(accessToken)
                 tokenStore.save(accessToken)
                 token = accessToken
                 hfUser = user
                 deviceAuthorization = null
-                authMessage = "ورود موفق بود. خوش آمدی ${user.username}."
+                authMessage = "متصل شد."
             } catch (error: Exception) {
-                authMessage = error.message ?: "فرایند ورود ناموفق بود."
+                deviceAuthorization = null
+                authMessage = error.message ?: "اتصال انجام نشد."
                 authError = true
             } finally {
                 authLoading = false
@@ -431,31 +455,44 @@ fun AIDevTeamApp() {
         }
     }
 
-    fun connectGitHub(candidate: String) {
-        if (candidate.isBlank()) {
-            gitHubMessage = "توکن GitHub را وارد کنید."
+    fun startGitHubDeviceLogin() {
+        val oauthClientId = com.aidevteam.BuildConfig.GITHUB_OAUTH_CLIENT_ID
+        if (oauthClientId.isBlank()) {
+            gitHubMessage = "اتصال GitHub هنوز برای این نسخه فعال نشده است."
             gitHubError = true
             return
         }
         scope.launch {
             gitHubLoading = true
-            gitHubMessage = "در حال بررسی مجوز GitHub..."
+            gitHubMessage = "در حال اتصال به GitHub..."
             gitHubError = false
+            gitHubDeviceAuthorization = null
             try {
-                val account = gitHubClient.whoAmI(candidate.trim())
-                gitHubTokenStore.save(candidate.trim())
-                gitHubToken = candidate.trim()
+                val authorization = gitHubClient.beginDeviceAuthorization(oauthClientId)
+                gitHubDeviceAuthorization = authorization
+                gitHubMessage = "کد را در صفحه GitHub وارد و دسترسی را تأیید کن."
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authorization.verificationUri)))
+                val accessToken = gitHubClient.waitForDeviceToken(oauthClientId, authorization)
+                val account = gitHubClient.whoAmI(accessToken)
+                gitHubTokenStore.save(accessToken)
+                gitHubToken = accessToken
                 gitHubUser = account
-                gitHubTokenInput = ""
-                gitHubMessage = "حساب ${account.login} با موفقیت متصل شد."
-                gitHubError = false
+                gitHubDeviceAuthorization = null
+                gitHubMessage = "متصل شد."
             } catch (error: Exception) {
-                gitHubMessage = error.message ?: "اتصال GitHub ناموفق بود."
+                gitHubDeviceAuthorization = null
+                gitHubMessage = error.message ?: "اتصال انجام نشد."
                 gitHubError = true
             } finally {
                 gitHubLoading = false
             }
         }
+    }
+
+    fun addChatMessage(fromUser: Boolean, content: String) {
+        if (content.isBlank()) return
+        chatMessages.add(ChatMessage(UUID.randomUUID().toString(), fromUser, content.trim()))
+        saveChatMessages(preferences, chatMessages)
     }
 
     fun publishWorkspaceToGitHub(project: WorkspaceProject) {
@@ -531,48 +568,60 @@ fun AIDevTeamApp() {
         }
     }
 
-    fun startProject() {
+    fun startProject(rawRequest: String) {
+        val request = rawRequest.trim()
+        if (request.isBlank() || projectRunning) return
+        val previousContext = chatMessages.takeLast(16).joinToString("\n") { message ->
+            "${if (message.fromUser) "کاربر" else "مدیر"}: ${message.content}"
+        }
+        addChatMessage(fromUser = true, content = request)
+        chatDraft = ""
+
         val activeToken = token.orEmpty()
         val orderedModelPool = selectedModels.sortedWith(
             compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
         )
         if (selectedModels.isEmpty()) {
-            runError = "برای اجرای تیم، دست‌کم یک مدل انتخاب کنید."
-            activeTab = AppTab.MODELS
+            addChatMessage(false, "برای شروع، از منوی برنامه وارد «کتابخانه مدل‌ها» شو و یک مدل را انتخاب کن.")
             return
         }
         val needsOnline = selectedModels.any { it != LocalModelCatalog.MODEL_ID }
         if (needsOnline && token.isNullOrBlank()) {
-            runError = "برای مدل‌های آنلاین، ابتدا حساب Hugging Face را متصل کنید؛ مدل محلی به‌تنهایی نیاز به حساب ندارد."
-            activeTab = AppTab.SETTINGS
+            addChatMessage(false, "برای استفاده از مدل‌های آنلاین، ابتدا افزونه Hugging Face را از تنظیمات متصل کن.")
             return
         }
         if (LocalModelCatalog.MODEL_ID in selectedModels && !LocalModelCatalog.isInstalled(context)) {
-            runError = "مدل آفلاین انتخاب شده ولی دانلود نشده است؛ آن را از کتابخانه مدل‌ها نصب کنید."
-            activeTab = AppTab.MODELS
+            addChatMessage(false, "مدل آفلاین انتخاب‌شده هنوز نصب نشده است. آن را از کتابخانه مدل‌ها دریافت کن.")
             return
         }
-        if (projectRequest.isBlank()) {
-            runError = "شرح پروژه را بنویسید."
-            return
+
+        val orchestratorRequest = buildString {
+            if (previousContext.isNotBlank()) {
+                append("خلاصه گفتگوی قبلی برای حفظ زمینه:\n")
+                append(previousContext)
+                append("\n\n")
+            }
+            append("درخواست جدید کاربر:\n")
+            append(request)
         }
         scope.launch {
             projectRunning = true
-            finalReport = ""
-            runError = ""
             progress.clear()
             try {
                 val report = AgentOrchestrator(client, localRuntime).runProject(
-                    request = projectRequest.trim(),
+                    request = orchestratorRequest,
                     token = activeToken,
                     modelPool = orderedModelPool,
                     parallelism = parallelism.toInt(),
                     promptOverrides = prompts,
                     onProgress = { update -> progress[update.role.id] = update }
                 )
-                finalReport = report.finalReport
+                addChatMessage(fromUser = false, content = report.finalReport)
             } catch (error: Exception) {
-                runError = error.message ?: "اجرای پروژه با خطا متوقف شد."
+                addChatMessage(
+                    fromUser = false,
+                    content = "متأسفم، انجام این درخواست با مشکل روبه‌رو شد. ${error.message ?: "لطفاً دوباره تلاش کن."}"
+                )
             } finally {
                 projectRunning = false
             }
@@ -793,7 +842,7 @@ fun AIDevTeamApp() {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 AppTab.entries.forEach { tab ->
                     val icon = when (tab) {
-                        AppTab.HOME -> Icons.Default.Home
+                        AppTab.CHAT -> Icons.Default.Home
                         AppTab.WORKSPACE -> Icons.Default.FolderOpen
                         AppTab.TEAM -> Icons.Default.Group
                         AppTab.MODELS -> Icons.Default.ModelTraining
