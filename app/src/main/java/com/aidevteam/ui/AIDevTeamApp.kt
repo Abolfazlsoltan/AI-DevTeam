@@ -521,6 +521,10 @@ fun AIDevTeamApp() {
                 localModelInstalled = true
                 localModelMessage = "مدل نصب شد؛ SHA-256: ${result.sha256.take(16)}…"
                 localModelError = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                localModelMessage = "دانلود مدل لغو شد؛ فایل ناقص پاک شد."
+                localModelError = false
+                throw cancelled
             } catch (error: Exception) {
                 localModelMessage = error.message ?: "دانلود مدل آفلاین ناموفق بود."
                 localModelError = true
@@ -613,7 +617,8 @@ fun AIDevTeamApp() {
                 )
                 AppTab.WORKSPACE -> WorkspaceScreen(
                     store = workspaceStore,
-                    canBuild = token != null && selectedModels.isNotEmpty(),
+                    canBuild = selectedModels.isNotEmpty() &&
+                        (token != null || selectedModels.all { it == LocalModelCatalog.MODEL_ID }),
                     isBuilding = workspaceBuildRunning,
                     buildMessage = workspaceBuildMessage,
                     buildError = workspaceBuildError,
