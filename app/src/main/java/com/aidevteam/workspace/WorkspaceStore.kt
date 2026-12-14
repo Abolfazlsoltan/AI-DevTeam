@@ -113,7 +113,12 @@ class WorkspaceStore(context: Context) {
                 }
             }
         }
-        val classified = normalized.map { it.copy(risk = WorkspacePolicy.classify(it, normalized.size)) }
+        // Capture the exact version the model reviewed. If a user edits the file
+        // before approval, applying this batch will fail rather than overwrite newer work.
+        val versioned = normalized.map { change ->
+            change.copy(expectedVersion = current[change.path]?.version)
+        }
+        val classified = versioned.map { it.copy(risk = WorkspacePolicy.classify(it, versioned.size)) }
         val status = if (WorkspacePolicy.containsBlockedChange(classified)) {
             ChangeBatchStatus.BLOCKED
         } else ChangeBatchStatus.PENDING
@@ -158,8 +163,14 @@ class WorkspaceStore(context: Context) {
                 FileOperation.CREATE -> require(change.path !in byPath) {
                     "تعارض؛ فایل از زمان پیشنهاد ایجاد شده است: " + change.path
                 }
-                FileOperation.UPDATE, FileOperation.DELETE -> require(change.path in byPath) {
-                    "تعارض؛ فایل برای تغییر وجود ندارد: " + change.path
+                FileOperation.UPDATE, FileOperation.DELETE -> {
+                    val currentFile = byPath[change.path]
+                    require(currentFile != null) {
+                        "تعارض؛ فایل برای تغییر وجود ندارد: " + change.path
+                    }
+                    require(change.expectedVersion == null || currentFile.version == change.expectedVersion) {
+                        "تعارض نسخه در فایل ${change.path}؛ این فایل بعد از پیشنهاد تغییر کرده است. پیشنهاد جدید بساز تا تغییر کاربر حفظ شود."
+                    }
                 }
             }
         }
@@ -336,12 +347,14 @@ class WorkspaceStore(context: Context) {
     private fun ProposedFileChange.encode() = JSONObject()
         .put("path", path).put("operation", operation.name).put("content", content)
         .put("summary", summary).put("risk", risk.name)
+        .put("expectedVersion", expectedVersion ?: JSONObject.NULL)
 
     private fun JSONObject.decodeChange() = ProposedFileChange(
         optString("path"),
         runCatching { FileOperation.valueOf(optString("operation")) }.getOrDefault(FileOperation.UPDATE),
         optString("content"), optString("summary"),
-        runCatching { ReviewRisk.valueOf(optString("risk")) }.getOrDefault(ReviewRisk.MEDIUM)
+        runCatching { ReviewRisk.valueOf(optString("risk")) }.getOrDefault(ReviewRisk.MEDIUM),
+        if (isNull("expectedVersion")) null else optInt("expectedVersion")
     )
 
     private fun ChangeBatch.encode() = JSONObject()
