@@ -87,10 +87,12 @@ class LocalModelRuntime(context: Context) {
     suspend fun activeBackend(): String? = withContext(dispatcher) { backendLabel }
 
     private fun ensureEngine(modelFile: File) {
-        LocalModelCatalog.requireInferenceMemory(appContext)
         val absolutePath = modelFile.absolutePath
+        // Reuse the already loaded engine before checking free RAM: the engine
+        // itself consumes memory, but it is precisely the instance we need to reuse.
         if (engine != null && loadedPath == absolutePath) return
 
+        LocalModelCatalog.requireInferenceMemory(appContext)
         engine?.let { old ->
             engine = null
             loadedPath = null
