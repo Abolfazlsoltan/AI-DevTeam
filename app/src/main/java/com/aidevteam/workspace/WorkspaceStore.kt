@@ -16,7 +16,11 @@ class WorkspaceStore(context: Context) {
     private val appContext = context.applicationContext
     private val legacyPrefs = appContext.getSharedPreferences("workspace_database", Context.MODE_PRIVATE)
     private val workspaceDirectory = File(appContext.filesDir, "workspace").apply { mkdirs() }
-    private val atomicDatabase = AtomicFile(File(workspaceDirectory, "workspace-database.json"))
+    private val legacyDatabaseFile = File(workspaceDirectory, "workspace-database.json")
+    private val legacyAtomicDatabase = AtomicFile(legacyDatabaseFile)
+    private val encryptedDatabaseFile = File(workspaceDirectory, "workspace-database.enc")
+    private val atomicDatabase = AtomicFile(encryptedDatabaseFile)
+    private val crypto = WorkspaceCrypto()
     private val lock = Any()
 
     fun createProject(name: String, description: String = ""): WorkspaceProject = mutate { root ->
@@ -317,19 +321,17 @@ class WorkspaceStore(context: Context) {
     }
 
     private fun load(): JSONObject {
-        val stored = try {
-            atomicDatabase.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } catch (_: FileNotFoundException) {
-            null
-        } catch (error: Exception) {
-            throw IOException("پایگاه فضای کاری قابل خواندن نیست؛ برای جلوگیری از حذف داده، بازنشانی خودکار انجام نشد.", error)
-        }
-
-        if (!stored.isNullOrBlank()) {
+        if (encryptedDatabaseFile.exists()) {
+            val envelope = try {
+                atomicDatabase.openRead().use { it.readBytes() }
+            } catch (error: Exception) {
+                throw IOException("فایل پایگاه رمزگذاری‌شده فضای کاری قابل خواندن نیست؛ داده اصلی حفظ شد.", error)
+            }
+            val stored = crypto.decrypt(envelope).toString(Charsets.UTF_8)
             val root = try {
                 JSONObject(stored)
             } catch (error: Exception) {
-                throw IOException("ساختار پایگاه فضای کاری خراب است؛ فایل اصلی حفظ شد.", error)
+                throw IOException("ساختار پایگاه رمزگذاری‌شده خراب است؛ فایل اصلی حفظ شد.", error)
             }
             if (root.optInt("schemaVersion", 0) > STORAGE_SCHEMA_VERSION) {
                 throw IOException("نسخه پایگاه داده از نسخه این برنامه جدیدتر است؛ ابتدا برنامه را به‌روزرسانی کن.")
@@ -337,7 +339,25 @@ class WorkspaceStore(context: Context) {
             return root
         }
 
-        // One-time migration from the earlier SharedPreferences-based store.
+        // One-time migration from the earlier plaintext AtomicFile store.
+        if (legacyDatabaseFile.exists()) {
+            val legacyText = try {
+                legacyAtomicDatabase.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (error: Exception) {
+                throw IOException("نسخه قبلی فضای کاری قابل خواندن نیست؛ داده اصلی حذف نشد.", error)
+            }
+            val root = try {
+                JSONObject(legacyText)
+            } catch (error: Exception) {
+                throw IOException("نسخه قبلی فضای کاری خراب است؛ فایل اصلی حفظ شد.", error)
+            }
+            root.put("schemaVersion", STORAGE_SCHEMA_VERSION)
+            persist(root)
+            legacyAtomicDatabase.delete()
+            return root
+        }
+
+        // One-time migration from the original SharedPreferences-based store.
         val legacy = legacyPrefs.getString(LEGACY_DATABASE_KEY, null)
         if (!legacy.isNullOrBlank()) {
             val root = try {
@@ -358,13 +378,14 @@ class WorkspaceStore(context: Context) {
     private fun persist(root: JSONObject) {
         val output = atomicDatabase.startWrite()
         try {
-            output.write(root.toString().toByteArray(Charsets.UTF_8))
+            val envelope = crypto.encrypt(root.toString().toByteArray(Charsets.UTF_8))
+            output.write(envelope)
             output.flush()
             output.fd.sync()
             atomicDatabase.finishWrite(output)
         } catch (error: Exception) {
             atomicDatabase.failWrite(output)
-            throw IOException("ذخیره اتمیک فضای کاری ناموفق بود؛ نسخه قبلی حفظ شد.", error)
+            throw IOException("ذخیره اتمیک رمزگذاری‌شده فضای کاری ناموفق بود؛ نسخه قبلی حفظ شد.", error)
         }
     }
 
