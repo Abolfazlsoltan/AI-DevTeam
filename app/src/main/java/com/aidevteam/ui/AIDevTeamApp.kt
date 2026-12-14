@@ -53,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -103,6 +104,11 @@ import com.aidevteam.workspace.WorkspaceBuildService
 import com.aidevteam.workspace.WorkspacePolicy
 import com.aidevteam.workspace.WorkspaceProject
 import com.aidevteam.workspace.WorkspaceStore
+import com.aidevteam.offline.LocalModelCatalog
+import com.aidevteam.offline.LocalModelDownloader
+import com.aidevteam.offline.LocalModelRuntimeHolder
+import com.aidevteam.offline.ModelDownloadProgress
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val title: String) {
@@ -116,6 +122,8 @@ fun AIDevTeamApp() {
     val tokenStore = remember { SecureTokenStore(context) }
     val promptStore = remember { AgentPromptStore(context) }
     val workspaceStore = remember { WorkspaceStore(context) }
+    val localRuntime = remember { LocalModelRuntimeHolder.get(context) }
+    val localDownloader = remember { LocalModelDownloader(context) }
     val client = remember { HuggingFaceClient() }
     val scope = rememberCoroutineScope()
 
@@ -136,6 +144,11 @@ fun AIDevTeamApp() {
     var manualModelId by rememberSaveable { mutableStateOf("") }
     var modelsLoading by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf("") }
+    var localModelInstalled by remember { mutableStateOf(LocalModelCatalog.isInstalled(context)) }
+    var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
+    var localModelMessage by remember { mutableStateOf("") }
+    var localModelError by remember { mutableStateOf(false) }
     var parallelism by remember { mutableStateOf(preferences.getInt("parallelism", 5).toFloat()) }
     var prompts by remember { mutableStateOf(promptStore.loadAll()) }
     var editingRole by remember { mutableStateOf<AgentRole?>(null) }
@@ -255,14 +268,20 @@ fun AIDevTeamApp() {
     }
 
     fun startProject() {
-        val activeToken = token
-        if (activeToken.isNullOrBlank()) {
-            runError = "ابتدا حساب Hugging Face را متصل کنید."
+        val activeToken = token.orEmpty()
+        if (selectedModels.isEmpty()) {
+            runError = "برای اجرای تیم، دست‌کم یک مدل انتخاب کنید."
+            activeTab = AppTab.MODELS
+            return
+        }
+        val needsOnline = selectedModels.any { it != LocalModelCatalog.MODEL_ID }
+        if (needsOnline && token.isNullOrBlank()) {
+            runError = "برای مدل‌های آنلاین، ابتدا حساب Hugging Face را متصل کنید؛ مدل محلی به‌تنهایی نیاز به حساب ندارد."
             activeTab = AppTab.SETTINGS
             return
         }
-        if (selectedModels.isEmpty()) {
-            runError = "برای اجرای تیم، دست‌کم یک مدل انتخاب کنید."
+        if (LocalModelCatalog.MODEL_ID in selectedModels && !LocalModelCatalog.isInstalled(context)) {
+            runError = "مدل آفلاین انتخاب شده ولی دانلود نشده است؛ آن را از کتابخانه مدل‌ها نصب کنید."
             activeTab = AppTab.MODELS
             return
         }
@@ -276,7 +295,7 @@ fun AIDevTeamApp() {
             runError = ""
             progress.clear()
             try {
-                val report = AgentOrchestrator(client).runProject(
+                val report = AgentOrchestrator(client, localRuntime).runProject(
                     request = projectRequest.trim(),
                     token = activeToken,
                     modelPool = selectedModels.toList(),
@@ -294,16 +313,23 @@ fun AIDevTeamApp() {
     }
 
     fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
-        val activeToken = token
-        if (activeToken.isNullOrBlank()) {
-            workspaceBuildMessage = "ابتدا Hugging Face را متصل کنید."
+        val activeToken = token.orEmpty()
+        val modelPool = selectedModels.toList()
+        if (modelPool.isEmpty()) {
+            workspaceBuildMessage = "ابتدا دست‌کم یک مدل انتخاب کنید."
+            workspaceBuildError = true
+            activeTab = AppTab.MODELS
+            return
+        }
+        val needsOnline = modelPool.any { it != LocalModelCatalog.MODEL_ID }
+        if (needsOnline && token.isNullOrBlank()) {
+            workspaceBuildMessage = "برای مدل‌های آنلاین، ابتدا حساب Hugging Face را متصل کنید."
             workspaceBuildError = true
             activeTab = AppTab.SETTINGS
             return
         }
-        val modelPool = selectedModels.toList()
-        if (modelPool.isEmpty()) {
-            workspaceBuildMessage = "ابتدا دست‌کم یک مدل انتخاب کنید."
+        if (LocalModelCatalog.MODEL_ID in modelPool && !LocalModelCatalog.isInstalled(context)) {
+            workspaceBuildMessage = "مدل آفلاین انتخاب شده ولی هنوز نصب نشده است."
             workspaceBuildError = true
             activeTab = AppTab.MODELS
             return
@@ -320,7 +346,7 @@ fun AIDevTeamApp() {
             workspacePendingBatch = null
             progress.clear()
             try {
-                val report = AgentOrchestrator(client).runProject(
+                val report = AgentOrchestrator(client, localRuntime).runProject(
                     request = request,
                     token = activeToken,
                     modelPool = modelPool,
@@ -345,7 +371,7 @@ fun AIDevTeamApp() {
                         append(agent.output.take(4_000))
                     }
                 }
-                val result = WorkspaceBuildService(client, workspaceStore).proposeChanges(
+                val result = WorkspaceBuildService(client, workspaceStore, localRuntime).proposeChanges(
                     projectId = project.id,
                     request = request,
                     token = activeToken,
@@ -401,6 +427,68 @@ fun AIDevTeamApp() {
         } catch (error: Exception) {
             workspaceBuildMessage = error.message ?: "رد پیشنهاد ناموفق بود."
             workspaceBuildError = true
+        }
+    }
+
+    fun downloadLocalModel() {
+        if (localModelDownloading) return
+        scope.launch {
+            localModelDownloading = true
+            localModelProgress = null
+            localModelMessage = "در حال آماده‌سازی فضای ذخیره‌سازی..."
+            localModelError = false
+            try {
+                val result = localDownloader.download { progress ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        localModelProgress = progress
+                        localModelMessage = "دریافت ${LocalModelCatalog.formatBytes(progress.downloadedBytes)} از ${LocalModelCatalog.formatBytes(progress.totalBytes)}"
+                    }
+                }
+                localModelInstalled = true
+                localModelMessage = "مدل نصب شد؛ SHA-256: ${result.sha256.take(16)}…"
+                localModelError = false
+            } catch (error: Exception) {
+                localModelMessage = error.message ?: "دانلود مدل آفلاین ناموفق بود."
+                localModelError = true
+            } finally {
+                localModelDownloading = false
+            }
+        }
+    }
+
+    fun deleteLocalModel() {
+        scope.launch {
+            try {
+                localRuntime.releaseFromMemory()
+                localDownloader.deleteModel()
+                localModelInstalled = false
+                selectedModels = selectedModels - LocalModelCatalog.MODEL_ID
+                preferences.edit().putStringSet("selected_models", selectedModels).apply()
+                localModelMessage = "فایل مدل از حافظه دستگاه پاک شد."
+                localModelError = false
+                localModelProgress = null
+            } catch (error: Exception) {
+                localModelMessage = error.message ?: "پاک کردن مدل ناموفق بود."
+                localModelError = true
+            }
+        }
+    }
+
+    fun releaseLocalModelFromRam() {
+        scope.launch {
+            try {
+                val backend = localRuntime.activeBackend()
+                localRuntime.releaseFromMemory()
+                localModelMessage = if (backend == null) {
+                    "موتور محلی از قبل در RAM بارگذاری نشده بود."
+                } else {
+                    "موتور مدل از RAM آزاد شد؛ فایل نصب‌شده باقی ماند."
+                }
+                localModelError = false
+            } catch (error: Exception) {
+                localModelMessage = error.message ?: "آزادسازی حافظه ناموفق بود."
+                localModelError = true
+            }
         }
     }
 
@@ -485,7 +573,24 @@ fun AIDevTeamApp() {
                     loading = modelsLoading,
                     error = modelError,
                     onRefresh = ::refreshModels,
-                    isConnected = token != null
+                    isConnected = token != null,
+                    localModelInstalled = localModelInstalled,
+                    localModelDownloading = localModelDownloading,
+                    localModelProgress = localModelProgress?.fraction ?: 0f,
+                    localModelMessage = localModelMessage,
+                    localModelError = localModelError,
+                    onDownloadLocalModel = ::downloadLocalModel,
+                    onDeleteLocalModel = ::deleteLocalModel,
+                    onReleaseLocalModel = ::releaseLocalModelFromRam,
+                    onToggleLocalModel = {
+                        val updated = if (LocalModelCatalog.MODEL_ID in selectedModels) {
+                            selectedModels - LocalModelCatalog.MODEL_ID
+                        } else if (selectedModels.size < 10) {
+                            selectedModels + LocalModelCatalog.MODEL_ID
+                        } else selectedModels
+                        selectedModels = updated
+                        preferences.edit().putStringSet("selected_models", updated).apply()
+                    }
                 )
                 AppTab.SETTINGS -> SettingsScreen(
                     username = hfUser?.username,
@@ -802,9 +907,24 @@ private fun ModelsScreen(
     loading: Boolean,
     error: String,
     onRefresh: () -> Unit,
-    isConnected: Boolean
+    isConnected: Boolean,
+    localModelInstalled: Boolean,
+    localModelDownloading: Boolean,
+    localModelProgress: Float,
+    localModelMessage: String,
+    localModelError: Boolean,
+    onDownloadLocalModel: () -> Unit,
+    onDeleteLocalModel: () -> Unit,
+    onReleaseLocalModel: () -> Unit,
+    onToggleLocalModel: () -> Unit
 ) {
-    val filtered = models.filter { it.id.contains(query.trim(), ignoreCase = true) }
+    val availableModels = buildList {
+        addAll(models)
+        if (localModelInstalled) {
+            add(HuggingFaceModel(id = LocalModelCatalog.MODEL_ID, provider = "محلی · LiteRT-LM"))
+        }
+    }
+    val filtered = availableModels.filter { it.id.contains(query.trim(), ignoreCase = true) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -843,6 +963,76 @@ private fun ModelsScreen(
             )
         }
         item {
+            Card(
+                shape = RoundedCornerShape(19.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("مدل آفلاین روی گوشی", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Qwen3 0.6B · LiteRT-LM · INT4", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (localModelInstalled) {
+                            FilterChip(
+                                selected = LocalModelCatalog.MODEL_ID in selectedModels,
+                                onClick = onToggleLocalModel,
+                                label = { Text(if (LocalModelCatalog.MODEL_ID in selectedModels) "فعال" else "افزودن") }
+                            )
+                        }
+                    }
+                    Text(
+                        "دانلود حدود ۳۲۸ مگابایت؛ پنجره متن ۴۰۹۶ توکن. برای اجرا به حافظه RAM بیشتری از اندازه فایل نیاز دارد و روی گوشی‌های ضعیف ممکن است کند یا ناموفق باشد.",
+                        fontSize = 11.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (localModelDownloading) {
+                        LinearProgressIndicator(
+                            progress = { localModelProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (localModelMessage.isNotBlank()) {
+                        Text(
+                            localModelMessage,
+                            fontSize = 10.sp,
+                            lineHeight = 17.sp,
+                            color = if (localModelError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    if (localModelInstalled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onReleaseLocalModel, modifier = Modifier.weight(1f)) {
+                                Text("آزادسازی RAM", fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = onDeleteLocalModel, modifier = Modifier.weight(1f)) {
+                                Text("حذف فایل مدل", fontSize = 11.sp)
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onDownloadLocalModel,
+                            enabled = !localModelDownloading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (localModelDownloading) {
+                                CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("در حال دانلود...")
+                            } else {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("دانلود مدل آفلاین · ۳۲۸ MB")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
             Text("مدل‌های انتخاب‌شده: ${selectedModels.size} از ۱۰", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         if (loading) {
@@ -851,8 +1041,15 @@ private fun ModelsScreen(
         if (error.isNotBlank()) {
             item { Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
         }
-        if (!isConnected) {
-            item { Text("برای مشاهده مدل‌های قابل اجرا، ابتدا حساب Hugging Face را در تنظیمات متصل کن.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
+        if (!isConnected && models.isEmpty()) {
+            item {
+                Text(
+                    "برای مدل‌های آنلاین، حساب Hugging Face لازم است؛ مدل آفلاین نصب‌شده بدون ورود هم قابل استفاده است.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            }
         }
         items(filtered, key = { it.id }) { model ->
             val selected = model.id in selectedModels
@@ -866,7 +1063,7 @@ private fun ModelsScreen(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(model.id, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text("Inference Provider · چت", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(model.provider ?: "Inference Provider · چت", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 FilterChip(selected = selected, onClick = { onToggle(model) }, label = { Text(if (selected) "عضو تیم" else "افزودن") })
             }
