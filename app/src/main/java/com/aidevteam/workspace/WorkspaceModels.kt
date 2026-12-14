@@ -75,6 +75,7 @@ object WorkspacePolicy {
         val sensitiveDirectories = setOf(".ssh", ".aws", ".azure", ".gnupg", ".secrets")
         if (segments.any { it in sensitiveDirectories }) return true
         if (fileName in secretNames) return true
+        if (fileName in setOf(".env.example", ".env.sample", ".env.template", ".env.dist")) return false
         if (fileName == ".env" || fileName.startsWith(".env.")) return true
         if (fileName.endsWith(".jks") || fileName.endsWith(".keystore")) return true
         if (fileName.endsWith(".pem") || fileName.endsWith(".p12") || fileName.endsWith(".pfx")) return true
@@ -92,7 +93,8 @@ object WorkspacePolicy {
         require(segments.none { it.isBlank() || it == "." || it == ".." }) {
             "مسیر شامل بخش نامعتبر یا تلاش برای خروج از پوشه پروژه است."
         }
-        require(segments.none { it == ".git" || it == ".idea" || it == "build" }) {
+        val reservedDirectories = setOf(".git", ".idea", "build")
+        require(segments.none { it.lowercase() in reservedDirectories }) {
             "ویرایش پوشه‌های داخلی ابزار ساخت در این نسخه مجاز نیست."
         }
         return segments.joinToString("/")
