@@ -137,7 +137,7 @@ class WorkspaceStore(context: Context) {
                     (batch.status == ChangeBatchStatus.PENDING || batch.status == ChangeBatchStatus.BLOCKED)
                 ) add(batch)
             }
-        }.sortedByDescending { it.createdAt }
+        }.sortedBy { it.createdAt }
     }
 
     fun getBatch(batchId: String): ChangeBatch? = read { findBatch(it, batchId) }
