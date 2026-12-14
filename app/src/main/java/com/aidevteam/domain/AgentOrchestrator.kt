@@ -1,0 +1,110 @@
+package com.aidevteam.domain
+
+import com.aidevteam.data.HuggingFaceClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+class AgentOrchestrator(
+    private val client: HuggingFaceClient
+) {
+    suspend fun runProject(
+        request: String,
+        token: String,
+        modelPool: List<String>,
+        parallelism: Int,
+        promptOverrides: Map<String, String> = emptyMap(),
+        onProgress: suspend (AgentProgress) -> Unit
+    ): AgentReport {
+        require(request.isNotBlank()) { "شرح پروژه خالی است." }
+        require(modelPool.isNotEmpty()) { "حداقل یک مدل را انتخاب کنید." }
+
+        val roles = SpecialistRegistry.chooseFor(request)
+        val semaphore = Semaphore(parallelism.coerceIn(1, 10))
+        roles.forEachIndexed { index, role ->
+            onProgress(AgentProgress(role, modelPool[index % modelPool.size], AgentStatus.QUEUED))
+        }
+
+        val completed = coroutineScope {
+            roles.mapIndexed { index, role ->
+                async {
+                    val model = modelPool[index % modelPool.size]
+                    semaphore.withPermit {
+                        onProgress(AgentProgress(role, model, AgentStatus.RUNNING))
+                        try {
+                            val task = """
+                                درخواست اصلی کاربر:
+                                $request
+
+                                مسئولیت اختصاصی تو:
+                                ${role.subtitle}
+
+                                خروجی را به فارسی، ساختاریافته و عملی ارائه کن. تصمیم‌های خودت را از فرضیات جدا کن.
+                                بخش‌های نامشخص را علامت بزن و برای آن‌ها راه‌حل امن پیشنهادی بده.
+                            """.trimIndent()
+                            val systemPrompt = promptOverrides[role.id]
+                                ?.takeIf { it.isNotBlank() }
+                                ?: role.systemPrompt
+                            val output = client.chatCompletion(
+                                token = token,
+                                model = model,
+                                systemPrompt = systemPrompt,
+                                userPrompt = task
+                            )
+                            AgentProgress(role, model, AgentStatus.COMPLETED, output = output)
+                                .also { onProgress(it) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            AgentProgress(
+                                role,
+                                model,
+                                AgentStatus.FAILED,
+                                error = error.message ?: "خطای نامشخص"
+                            ).also { onProgress(it) }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val usable = completed.filter { it.status == AgentStatus.COMPLETED }
+        if (usable.isEmpty()) {
+            throw IllegalStateException(
+                completed.firstOrNull()?.error ?: "هیچ متخصصی نتوانست پاسخ دریافت کند."
+            )
+        }
+
+        val material = completed.joinToString("\n\n") { result ->
+            buildString {
+                append("### ${result.role.title} — ${result.modelId}\n")
+                if (result.status == AgentStatus.COMPLETED) append(result.output)
+                else append("این متخصص پاسخ نگرفت: ${result.error}")
+            }
+        }
+
+        val managerPrompt = """
+            تو مدیر ارشد یک تیم چندعاملی هستی. خروجی متخصصان را با دقت ادغام کن.
+            تناقض‌ها را آشکار کن، ادعاهای بدون پشتوانه را قطعی جلوه نده و موارد مهم جاافتاده را مشخص کن.
+            یک پاسخ نهایی منسجم به فارسی بده که شامل این بخش‌ها باشد:
+            ۱) جمع‌بندی تصمیم‌ها
+            ۲) برنامه اجرایی مرحله‌بندی‌شده
+            ۳) ریسک‌ها و وابستگی‌ها
+            ۴) معیارهای پایان کار و تست پذیرش
+            ۵) مواردی که حتماً باید از کاربر تأیید گرفته شود.
+            اگر خروجی یکی از متخصصان ناقص یا نامعتبر است، صریحاً اعلام کن.
+        """.trimIndent()
+
+        val finalReport = client.chatCompletion(
+            token = token,
+            model = modelPool.first(),
+            systemPrompt = managerPrompt,
+            userPrompt = "درخواست کاربر:\n$request\n\nگزارش متخصصان:\n$material",
+            maxTokens = 2600
+        )
+        return AgentReport(completed, finalReport)
+    }
+}
