@@ -158,23 +158,51 @@ class AppUpdateManager(private val context: Context) {
         require(directory.exists() || directory.mkdirs()) { "فضای موقت دریافت فایل ساخته نشد." }
         val partial = File(directory, "$APK_NAME.part")
         val apk = File(directory, APK_NAME)
-        partial.delete()
         apk.delete()
+        var resumeFrom = partial.takeIf { it.isFile }?.length() ?: 0L
+        if (resumeFrom >= MAX_APK_BYTES || resumeFrom < 0L) {
+            partial.delete()
+            resumeFrom = 0L
+        }
 
-        val connection = openConnection(APK_URL, "application/vnd.android.package-archive", 60_000)
+        val connection = openConnection(
+            APK_URL,
+            "application/vnd.android.package-archive",
+            60_000,
+            rangeStart = resumeFrom.takeIf { it > 0L }
+        )
         try {
-            require(connection.responseCode == HttpURLConnection.HTTP_OK) {
-                "دریافت فایل نسخه با پاسخ ${connection.responseCode} متوقف شد."
+            val append = resumeFrom > 0L && connection.responseCode == HttpURLConnection.HTTP_PARTIAL
+            if (resumeFrom > 0L && connection.responseCode == HttpURLConnection.HTTP_OK) {
+                // GitHub/CDN ignored Range; restart cleanly instead of corruptly appending.
+                resumeFrom = 0L
+            } else {
+                require(connection.responseCode == HttpURLConnection.HTTP_PARTIAL || connection.responseCode == HttpURLConnection.HTTP_OK) {
+                    "دریافت فایل نسخه با پاسخ ${connection.responseCode} متوقف شد؛ فایل ناقص نگه داشته شد."
+                }
             }
             validateFinalHost(connection.url)
             require(connection.contentLengthLong <= MAX_APK_BYTES) {
                 "حجم فایل نصب از حد مجاز بیشتر است."
             }
             val digest = MessageDigest.getInstance("SHA-256")
+            if (append) {
+                val rangeStart = Regex("^bytes (\\d+)-").find(connection.getHeaderField("Content-Range").orEmpty())
+                    ?.groupValues?.getOrNull(1)?.toLongOrNull()
+                require(rangeStart == resumeFrom) { "محدوده ادامه دانلود APK با فایل ناقص هم‌خوانی ندارد." }
+                partial.inputStream().buffered().use { existing ->
+                    val existingBuffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val count = existing.read(existingBuffer)
+                        if (count < 0) break
+                        digest.update(existingBuffer, 0, count)
+                    }
+                }
+            }
             connection.inputStream.use { input ->
-                FileOutputStream(partial).use { output ->
+                FileOutputStream(partial, append).use { output ->
                     val buffer = ByteArray(32 * 1024)
-                    var total = 0L
+                    var total = resumeFrom
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
@@ -187,16 +215,20 @@ class AppUpdateManager(private val context: Context) {
                 }
             }
             val actualSha = digest.digest().toHex()
-            require(MessageDigest.isEqual(
+            if (!MessageDigest.isEqual(
                 expectedSha.toByteArray(Charsets.US_ASCII),
                 actualSha.toByteArray(Charsets.US_ASCII)
-            )) { "صحت فایل APK تأیید نشد؛ نصب متوقف شد." }
+            )) {
+                partial.delete()
+                throw SecurityException("صحت فایل APK تأیید نشد؛ فایل ناقص پاک و نصب متوقف شد.")
+            }
 
             verifyPackageAndSigning(partial, expectedVersionCode)
             require(partial.renameTo(apk)) { "ذخیره فایل نصب نهایی ممکن نشد." }
             return apk
         } catch (error: Exception) {
-            partial.delete()
+            // Keep a partial APK after transient network/process failures so the next attempt resumes.
+            if (error is SecurityException) partial.delete()
             apk.delete()
             throw error
         } finally {
@@ -262,7 +294,12 @@ class AppUpdateManager(private val context: Context) {
         }
     }
 
-    private fun openConnection(address: String, accept: String, readTimeout: Int): HttpURLConnection {
+    private fun openConnection(
+        address: String,
+        accept: String,
+        readTimeout: Int,
+        rangeStart: Long? = null
+    ): HttpURLConnection {
         val connection = URL(address).openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
         connection.connectTimeout = 20_000
@@ -271,6 +308,9 @@ class AppUpdateManager(private val context: Context) {
         connection.useCaches = false
         connection.setRequestProperty("User-Agent", "AI-DevTeam-Android")
         connection.setRequestProperty("Accept", accept)
+        if (rangeStart != null && rangeStart > 0L) {
+            connection.setRequestProperty("Range", "bytes=$rangeStart-")
+        }
         return connection
     }
 
