@@ -65,6 +65,20 @@ class AppUpdateManager(private val context: Context) {
         )
     }
 
+    suspend fun downloadVerifiedApk(expectedSha256: String): File = withContext(Dispatchers.IO) {
+        require(SHA256_PATTERN.matches(expectedSha256)) { "شناسه صحت فایل معتبر نیست." }
+        val manifest = fetchManifest()
+        val manifestSha = manifest.getString("sha256").lowercase(Locale.ROOT)
+        require(MessageDigest.isEqual(
+            expectedSha256.lowercase(Locale.ROOT).toByteArray(Charsets.US_ASCII),
+            manifestSha.toByteArray(Charsets.US_ASCII)
+        )) { "اطلاعات نسخه تغییر کرده است؛ دوباره نسخه‌ها را بررسی کن." }
+        val installed = installedPackageInfo()
+        val versionCode = manifest.getLong("version_code")
+        require(versionCode > installed.longVersionCodeCompat()) { "نسخه جدیدتری برای نصب وجود ندارد." }
+        downloadAndVerify(manifestSha, versionCode)
+    }
+
     suspend fun downloadAndInstall(expectedSha256: String): AppUpdateInstallResult =
         withContext(Dispatchers.IO) {
             require(SHA256_PATTERN.matches(expectedSha256)) { "شناسه صحت فایل معتبر نیست." }
@@ -158,7 +172,17 @@ class AppUpdateManager(private val context: Context) {
         require(directory.exists() || directory.mkdirs()) { "فضای موقت دریافت فایل ساخته نشد." }
         val partial = File(directory, "$APK_NAME.part")
         val apk = File(directory, APK_NAME)
-        apk.delete()
+        if (apk.isFile && apk.length() in 1..MAX_APK_BYTES) {
+            val cachedSha = sha256(apk)
+            if (MessageDigest.isEqual(
+                expectedSha.toByteArray(Charsets.US_ASCII),
+                cachedSha.toByteArray(Charsets.US_ASCII)
+            )) {
+                verifyPackageAndSigning(apk, expectedVersionCode)
+                return apk
+            }
+            apk.delete()
+        }
         var resumeFrom = partial.takeIf { it.isFile }?.length() ?: 0L
         if (resumeFrom >= MAX_APK_BYTES || resumeFrom < 0L) {
             partial.delete()
@@ -327,6 +351,19 @@ class AppUpdateManager(private val context: Context) {
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().toHex()
+    }
 
     private fun ByteArray.toHex(): String = joinToString("") {
         "%02x".format(Locale.ROOT, it.toInt() and 0xff)
