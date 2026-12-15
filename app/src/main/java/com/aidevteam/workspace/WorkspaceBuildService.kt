@@ -154,7 +154,7 @@ class WorkspaceBuildService(
         val batch = store.createChangeBatch(
             projectId = projectId,
             title = json.optString("title").ifBlank { "تغییرات پیشنهادی تیم" },
-            summary = json.optString("summary").ifBlank { "پیشنهاد تولیدشده توسط مدل ${modelId}" },
+            summary = json.optString("summary").ifBlank { "پیشنهاد تولیدشده توسط مدل ${completion.modelId}" },
             proposedChanges = changes
         )
         onStatus(
