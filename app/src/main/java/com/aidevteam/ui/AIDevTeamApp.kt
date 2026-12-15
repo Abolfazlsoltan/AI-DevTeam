@@ -326,6 +326,41 @@ fun AIDevTeamApp() {
     }
     val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
     val chatMessages = activeConversation?.messages.orEmpty()
+    LaunchedEffect(Unit) {
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow("local-model-download")
+            .collect { infos ->
+                val info = infos.lastOrNull() ?: return@collect
+                localModelDownloading = info.state == androidx.work.WorkInfo.State.ENQUEUED ||
+                    info.state == androidx.work.WorkInfo.State.RUNNING || info.state == androidx.work.WorkInfo.State.BLOCKED
+                val downloaded = info.progress.getLong(com.aidevteam.background.LocalModelDownloadWorker.KEY_DOWNLOADED, 0L)
+                val total = info.progress.getLong(com.aidevteam.background.LocalModelDownloadWorker.KEY_TOTAL, 0L)
+                val fraction = info.progress.getFloat(com.aidevteam.background.LocalModelDownloadWorker.KEY_FRACTION, 0f)
+                val speed = info.progress.getLong(com.aidevteam.background.LocalModelDownloadWorker.KEY_SPEED, 0L)
+                if (total > 0L) {
+                    localModelProgress = ModelDownloadProgress(downloaded, total, fraction, speed)
+                    localModelMessage = "دریافت ${LocalModelCatalog.formatBytes(downloaded)} از ${LocalModelCatalog.formatBytes(total)}"
+                }
+                when (info.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        localModelInstalled = LocalModelCatalog.isInstalled(context)
+                        localModelMessage = "مدل دریافت و بررسی شد؛ SHA-256: ${info.outputData.getString(com.aidevteam.background.LocalModelDownloadWorker.KEY_SHA256)?.take(16).orEmpty()}…"
+                        localModelError = false
+                        localModelProgress = null
+                    }
+                    androidx.work.WorkInfo.State.FAILED -> {
+                        localModelMessage = info.outputData.getString(com.aidevteam.background.LocalModelDownloadWorker.KEY_ERROR)
+                            ?: "دانلود مدل ناموفق بود؛ فایل ناقص برای ادامه نگه داشته شد."
+                        localModelError = true
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> {
+                        localModelMessage = "دانلود متوقف شد؛ با شروع دوباره از همان نقطه ادامه می‌یابد."
+                        localModelError = false
+                    }
+                    else -> Unit
+                }
+            }
+    }
     LaunchedEffect(activeConversationId) {
         val conversationId = activeConversationId ?: return@LaunchedEffect
         WorkManager.getInstance(context)
@@ -977,38 +1012,21 @@ fun AIDevTeamApp() {
 
     fun downloadLocalModel() {
         if (localModelDownloading) return
-        localDownloadJob = scope.launch {
-            localModelDownloading = true
-            localModelProgress = null
-            localModelMessage = "در حال آماده‌سازی فضای ذخیره‌سازی..."
-            localModelError = false
-            try {
-                val result = localDownloader.download { progress ->
-                    scope.launch(Dispatchers.Main.immediate) {
-                        localModelProgress = progress
-                        localModelMessage = "دریافت ${LocalModelCatalog.formatBytes(progress.downloadedBytes)} از ${LocalModelCatalog.formatBytes(progress.totalBytes)}"
-                    }
-                }
-                localModelInstalled = true
-                localModelMessage = "مدل نصب شد؛ SHA-256: ${result.sha256.take(16)}…"
-                localModelError = false
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                localModelMessage = "دانلود مدل لغو شد؛ فایل ناقص پاک شد."
-                localModelError = false
-                throw cancelled
-            } catch (error: Exception) {
-                localModelMessage = error.message ?: "دانلود مدل آفلاین ناموفق بود."
-                localModelError = true
-            } finally {
-                localModelDownloading = false
-                localDownloadJob = null
-            }
-        }
+        val work = OneTimeWorkRequestBuilder<com.aidevteam.background.LocalModelDownloadWorker>().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "local-model-download",
+            ExistingWorkPolicy.KEEP,
+            work
+        )
+        localModelDownloading = true
+        localModelMessage = "دانلود در پس‌زمینه آغاز شد؛ در صورت قطع شدن، ادامه از بخش دریافت‌شده انجام می‌شود."
+        localModelError = false
     }
 
     fun cancelLocalModelDownload() {
-        localDownloadJob?.cancel()
-        localModelMessage = "در حال لغو دانلود و پاک‌سازی فایل موقت..."
+        WorkManager.getInstance(context).cancelUniqueWork("local-model-download")
+        localModelDownloading = false
+        localModelMessage = "دانلود متوقف شد؛ فایل دریافت‌شده نگه داشته شده و با شروع دوباره ادامه می‌یابد."
         localModelError = false
     }
 
