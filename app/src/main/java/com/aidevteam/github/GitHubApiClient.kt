@@ -194,7 +194,6 @@ class GitHubApiClient {
         onStatus: (String) -> Unit = {}
     ): GitHubPublication = withContext(Dispatchers.IO) {
         val fullName = normalizeRepositoryName(repository)
-        require(files.isNotEmpty()) { "برای انتشار، پروژه باید حداقل یک فایل داشته باشد." }
         require(files.size <= WorkspacePolicy.MAX_FILES_PER_PROJECT) {
             "تعداد فایل‌های پروژه بیش از سقف مجاز است."
         }
@@ -203,7 +202,6 @@ class GitHubApiClient {
         }
 
         val safeFiles = files.filterNot { WorkspacePolicy.isSensitivePath(it.path) }
-        require(safeFiles.isNotEmpty()) { "هیچ فایل قابل انتشاری باقی نمانده است؛ فایل‌های حساس حذف شدند." }
         safeFiles.forEach { file ->
             WorkspacePolicy.validatePath(file.path)
             require(file.content.toByteArray(Charsets.UTF_8).size <= WorkspacePolicy.MAX_FILE_BYTES)
@@ -213,7 +211,12 @@ class GitHubApiClient {
             .map(WorkspacePolicy::validatePath)
             .filterNot { it in safeFilePaths || WorkspacePolicy.isSensitivePath(it) }
             .distinct()
-
+        require(safeFiles.isNotEmpty() || safeDeletedPaths.isNotEmpty()) {
+            "هیچ فایل قابل انتشار یا حذف ثبت‌شده‌ای باقی نمانده است."
+        }
+        require(safeDeletedPaths.size <= WorkspacePolicy.MAX_FILES_PER_PROJECT) {
+            "تعداد فایل‌های حذف‌شده برای همگام‌سازی بیش از سقف مجاز است."
+        }
 
         onStatus("در حال بررسی دسترسی مخزن GitHub...")
         val repositoryInfo = getRepositoryBlocking(token, fullName)
