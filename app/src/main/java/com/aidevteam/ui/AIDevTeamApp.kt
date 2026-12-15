@@ -585,20 +585,21 @@ fun AIDevTeamApp() {
         }
 
         models = combined.distinctBy { it.id }
-        val hasConfiguredSelectedModel = selectedModels.any { id ->
-            when {
-                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
-                ModelRoutingPolicy.isOpenRouterModel(id) -> !routerToken.isNullOrBlank()
-                else -> !hfToken.isNullOrBlank()
-            }
+            .filter { ModelRoutingPolicy.openRouterModelId(it.id) != null }
+        val selectedOpenRouterModels = selectedModels
+            .filter { ModelRoutingPolicy.openRouterModelId(it) != null }
+            .sorted()
+        val nonOpenRouterSelections = selectedModels
+            .filter { ModelRoutingPolicy.openRouterModelId(it) == null }
+            .toSet()
+        val normalizedOpenRouterSelection = when {
+            selectedOpenRouterModels.isNotEmpty() -> setOf(selectedOpenRouterModels.first())
+            !routerToken.isNullOrBlank() -> setOf(OpenRouterClient.AUTO_FREE_MODEL_ID)
+            else -> emptySet()
         }
-        if (!hasConfiguredSelectedModel && !routerToken.isNullOrBlank() &&
-            selectedModels.size < 10 && OpenRouterClient.AUTO_FREE_MODEL_ID !in selectedModels
-        ) {
-            selectedModels = selectedModels + OpenRouterClient.AUTO_FREE_MODEL_ID
-            preferences.edit().putStringSet("selected_models", selectedModels).apply()
-        } else if (selectedModels.isEmpty() && models.isNotEmpty()) {
-            selectedModels = setOf(models.first().id)
+        val normalizedSelection = nonOpenRouterSelections + normalizedOpenRouterSelection
+        if (normalizedSelection != selectedModels) {
+            selectedModels = normalizedSelection
             preferences.edit().putStringSet("selected_models", selectedModels).apply()
         }
 
@@ -1224,21 +1225,25 @@ fun AIDevTeamApp() {
                     onManualModelChange = { manualModelId = it },
                     onAddManualModel = {
                         val id = manualModelId.trim()
-                        if (id.isNotBlank()) {
+                        if (ModelRoutingPolicy.openRouterModelId(id) == null) {
+                            modelError = "فقط شناسه مدل رایگان OpenRouter قابل انتخاب است."
+                        } else {
                             models = (models + HuggingFaceModel(id)).distinctBy { it.id }
-                            if (selectedModels.size < 10 || id in selectedModels) persistSelectedModels(selectedModels + id)
+                            val retained = selectedModels.filter { ModelRoutingPolicy.openRouterModelId(it) == null }.toSet()
+                            persistSelectedModels(retained + id)
                             manualModelId = ""
+                            modelError = ""
                         }
                     },
                     onToggle = { model ->
-                        val updated = if (model.id in selectedModels) selectedModels - model.id
-                        else if (selectedModels.size < 10) selectedModels + model.id else selectedModels
+                        val retained = selectedModels.filter { ModelRoutingPolicy.openRouterModelId(it) == null }.toSet()
+                        val updated = if (model.id in selectedModels) retained else retained + model.id
                         persistSelectedModels(updated)
                     },
                     loading = modelsLoading,
                     error = modelError,
                     onRefresh = ::refreshModels,
-                    isConnected = token != null || openRouterToken != null,
+                    isConnected = !openRouterToken.isNullOrBlank(),
                     localModelInstalled = localModelInstalled,
                     localModelDownloading = localModelDownloading,
                     localModelProgress = localModelProgress?.fraction ?: 0f,
@@ -1248,15 +1253,6 @@ fun AIDevTeamApp() {
                     onCancelLocalModelDownload = ::cancelLocalModelDownload,
                     onDeleteLocalModel = ::deleteLocalModel,
                     onReleaseLocalModel = ::releaseLocalModelFromRam,
-                    onToggleLocalModel = {
-                        val updated = if (LocalModelCatalog.MODEL_ID in selectedModels) {
-                            selectedModels - LocalModelCatalog.MODEL_ID
-                        } else if (selectedModels.size < 10) {
-                            selectedModels + LocalModelCatalog.MODEL_ID
-                        } else selectedModels
-                        selectedModels = updated
-                        preferences.edit().putStringSet("selected_models", updated).apply()
-                    }
                 )
                 AppTab.SETTINGS -> SettingsScreen(
                     appUpdateInfo = appUpdateInfo,
