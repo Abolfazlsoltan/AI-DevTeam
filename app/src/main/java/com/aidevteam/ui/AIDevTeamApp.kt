@@ -1421,7 +1421,7 @@ private fun ChatScreen(
                 Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("AI DevTeam", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (isThinking) "تیم در حال پردازش درخواست توست" else "مدیر هوشمند · آماده همکاری",
+                        if (isThinking) "دستیار در حال پردازش درخواست توست" else "دستیار هوشمند · آماده پاسخ‌گویی",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1436,7 +1436,7 @@ private fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(if (isThinking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary))
-                        Text(if (isThinking) "در حال کار" else "آنلاین / محلی", fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                        Text(if (isThinking) "در حال پاسخ" else "آماده", fontSize = 9.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1458,7 +1458,7 @@ private fun ChatScreen(
                 Spacer(Modifier.height(20.dp))
                 Text("از ایده تا اجرا، کنارتم.", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "درخواستت را بنویس؛ مدیر تیم آن را تحلیل می‌کند و متخصصان مناسب را برای انجامش هماهنگ می‌کند.",
+                    "درخواستت را بنویس؛ دستیار با یک مدل رایگان OpenRouter پاسخ می‌دهد و می‌تواند در فضای کاری برای تغییر فایل‌ها پیشنهاد بسازد.",
                     modifier = Modifier.padding(top = 9.dp, bottom = 22.dp),
                     fontSize = 12.sp,
                     lineHeight = 20.sp,
@@ -1513,12 +1513,12 @@ private fun ChatScreen(
                         ) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("مدیر در حال هماهنگی تیم است…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("دستیار در حال تولید پاسخ است…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 val active = progress.filter { it.status == AgentStatus.RUNNING }.map { it.role.title }
                                 if (active.isNotEmpty()) {
                                     Text(active.joinToString("، "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 } else {
-                                    Text("در حال آماده‌سازی متخصصان", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("در حال ارتباط با مدل OpenRouter", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1578,7 +1578,7 @@ private fun ChatScreen(
                     }
                 }
                 Text(
-                    "پاسخ‌ها ممکن است بسته به مدل انتخاب‌شده متفاوت باشند.",
+                    "پاسخ‌ها را پیش از استفاده بررسی کن؛ تغییر فایل‌ها در فضای کاری جداگانه بازبینی و تأیید می‌شوند.",
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp),
                     fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
