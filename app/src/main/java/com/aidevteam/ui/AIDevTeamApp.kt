@@ -888,11 +888,11 @@ fun AIDevTeamApp() {
 
         val prompt = buildString {
             if (previousContext.isNotBlank()) {
-                append("خلاصه گفتگوی قبلی برای حفظ زمینه:\\n")
+                append("خلاصه گفتگوی قبلی برای حفظ زمینه:\n")
                 append(previousContext)
-                append("\\n\\n")
+                append("\n\n")
             }
-            append("درخواست کاربر:\\n")
+            append("درخواست کاربر:\n")
             append(request)
         }
         val work = OneTimeWorkRequestBuilder<AgentChatWorker>()
