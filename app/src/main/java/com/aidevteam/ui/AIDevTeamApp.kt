@@ -807,15 +807,18 @@ fun AIDevTeamApp() {
             workspaceBuildMessage = "در حال آماده‌سازی شاخه امن GitHub..."
             workspaceBuildError = false
             try {
-                val files = withContext(Dispatchers.IO) {
-                    workspaceStore.listFiles(project.id)
+                val (files, deletedPaths) = withContext(Dispatchers.IO) {
+                    workspaceStore.listFiles(project.id) to workspaceStore.deletedPaths(project.id)
                 }
-                if (files.isEmpty()) throw IllegalStateException("پروژه هیچ فایلی برای انتشار ندارد.")
+                if (files.isEmpty() && deletedPaths.isEmpty()) {
+                    throw IllegalStateException("پروژه هیچ فایل یا حذف ثبت‌شده‌ای برای انتشار ندارد.")
+                }
                 val publication = gitHubClient.publishWorkspace(
                     token = activeToken,
                     repository = repository,
                     project = project,
                     files = files,
+                    deletedPaths = deletedPaths,
                     title = "Workspace validation: ${project.name}",
                     summary = "ارسال snapshot پروژه برای build و test از طریق Pull Request.",
                     onStatus = { status ->
