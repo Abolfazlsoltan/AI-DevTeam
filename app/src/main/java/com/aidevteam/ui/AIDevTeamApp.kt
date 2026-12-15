@@ -105,6 +105,8 @@ import androidx.compose.ui.unit.sp
 import com.aidevteam.data.AgentPromptStore
 import com.aidevteam.data.DeviceAuthorization
 import com.aidevteam.data.HuggingFaceClient
+import com.aidevteam.data.OpenRouterClient
+import com.aidevteam.data.SecureOpenRouterTokenStore
 import com.aidevteam.data.HuggingFaceModel
 import com.aidevteam.data.HuggingFaceUser
 import com.aidevteam.data.SecureTokenStore
@@ -118,6 +120,7 @@ import com.aidevteam.domain.AgentOrchestrator
 import com.aidevteam.domain.AgentProgress
 import com.aidevteam.domain.AgentRole
 import com.aidevteam.domain.AgentStatus
+import com.aidevteam.domain.ModelRoutingPolicy
 import com.aidevteam.domain.SpecialistRegistry
 import com.aidevteam.workspace.ChangeBatch
 import com.aidevteam.workspace.ChangeBatchStatus
@@ -245,6 +248,8 @@ fun AIDevTeamApp() {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
     val tokenStore = remember { SecureTokenStore(context) }
+    val openRouterTokenStore = remember { SecureOpenRouterTokenStore(context) }
+    val openRouterClient = remember { OpenRouterClient() }
     val gitHubTokenStore = remember { SecureGitHubTokenStore(context) }
     val gitHubClient = remember { GitHubApiClient() }
     val promptStore = remember { AgentPromptStore(context) }
@@ -315,6 +320,10 @@ fun AIDevTeamApp() {
     val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
     val chatMessages = activeConversation?.messages.orEmpty()
     var token by remember { mutableStateOf(tokenStore.read()) }
+    var openRouterToken by remember { mutableStateOf(openRouterTokenStore.read()) }
+    var openRouterKeyDraft by rememberSaveable { mutableStateOf("") }
+    var openRouterMessage by remember { mutableStateOf("") }
+    var openRouterError by remember { mutableStateOf(false) }
     var hfUser by remember { mutableStateOf<HuggingFaceUser?>(null) }
     var gitHubToken by remember { mutableStateOf(gitHubTokenStore.read()) }
     var gitHubUser by remember { mutableStateOf<GitHubUser?>(null) }
@@ -439,26 +448,56 @@ fun AIDevTeamApp() {
         }
     }
 
-    LaunchedEffect(token) {
-        if (token.isNullOrBlank()) {
-            hfUser = null
-            models = emptyList()
-            return@LaunchedEffect
-        }
-        try {
-            hfUser = client.getCurrentUser(token!!)
-            modelsLoading = true
-            modelError = ""
-            models = client.listChatModels(token!!)
-            modelsLoading = false
-            if (selectedModels.isEmpty() && models.isNotEmpty()) {
-                selectedModels = setOf(models.first().id)
-                preferences.edit().putStringSet("selected_models", selectedModels).apply()
+    LaunchedEffect(token, openRouterToken) {
+        modelsLoading = true
+        modelError = ""
+        val combined = mutableListOf<HuggingFaceModel>()
+        val errors = mutableListOf<String>()
+
+        val hfToken = token
+        if (!hfToken.isNullOrBlank()) {
+            try {
+                hfUser = client.getCurrentUser(hfToken)
+                combined += client.listChatModels(hfToken)
+            } catch (error: Exception) {
+                hfUser = null
+                errors += "Hugging Face: ${error.message ?: "اتصال برقرار نشد."}"
             }
-        } catch (error: Exception) {
-            modelsLoading = false
-            modelError = error.message ?: "دریافت اطلاعات Hugging Face ناموفق بود."
+        } else {
+            hfUser = null
         }
+
+        val routerToken = openRouterToken
+        if (!routerToken.isNullOrBlank()) {
+            try {
+                combined += openRouterClient.listFreeModels(routerToken)
+                openRouterMessage = "OpenRouter متصل است؛ فقط مدل‌های رایگان نمایش داده می‌شوند."
+                openRouterError = false
+            } catch (error: Exception) {
+                errors += "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+            }
+        }
+
+        models = combined.distinctBy { it.id }
+        val hasConfiguredSelectedModel = selectedModels.any { id ->
+            when {
+                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
+                ModelRoutingPolicy.isOpenRouterModel(id) -> !routerToken.isNullOrBlank()
+                else -> !hfToken.isNullOrBlank()
+            }
+        }
+        if (!hasConfiguredSelectedModel && !routerToken.isNullOrBlank() &&
+            selectedModels.size < 10 && OpenRouterClient.AUTO_FREE_MODEL_ID !in selectedModels
+        ) {
+            selectedModels = selectedModels + OpenRouterClient.AUTO_FREE_MODEL_ID
+            preferences.edit().putStringSet("selected_models", selectedModels).apply()
+        } else if (selectedModels.isEmpty() && models.isNotEmpty()) {
+            selectedModels = setOf(models.first().id)
+            preferences.edit().putStringSet("selected_models", selectedModels).apply()
+        }
+
+        modelError = errors.joinToString("\n")
+        modelsLoading = false
     }
 
     fun persistSelectedModels(updated: Set<String>) {
@@ -500,18 +539,59 @@ fun AIDevTeamApp() {
         }
     }
 
+    fun saveOpenRouterKey() {
+        val candidate = openRouterKeyDraft.trim()
+        if (candidate.isBlank()) {
+            openRouterMessage = "کلید OpenRouter را وارد کنید."
+            openRouterError = true
+            return
+        }
+        try {
+            openRouterTokenStore.save(candidate)
+            openRouterToken = candidate
+            openRouterKeyDraft = ""
+            openRouterMessage = "کلید به‌صورت رمزگذاری‌شده روی این دستگاه ذخیره شد."
+            openRouterError = false
+        } catch (error: Exception) {
+            openRouterMessage = error.message ?: "ذخیره کلید انجام نشد."
+            openRouterError = true
+        }
+    }
+
+    fun disconnectOpenRouter() {
+        openRouterTokenStore.clear()
+        openRouterToken = null
+        selectedModels = selectedModels.filterNot { ModelRoutingPolicy.isOpenRouterModel(it) }.toSet()
+        preferences.edit().putStringSet("selected_models", selectedModels).apply()
+        openRouterMessage = "اتصال OpenRouter قطع شد."
+        openRouterError = false
+    }
+
     fun refreshModels() {
-        val activeToken = token ?: return
         scope.launch {
             modelsLoading = true
             modelError = ""
-            try {
-                models = client.listChatModels(activeToken)
-            } catch (error: Exception) {
-                modelError = error.message ?: "مدل‌ها دریافت نشدند."
-            } finally {
-                modelsLoading = false
+            val combined = mutableListOf<HuggingFaceModel>()
+            val errors = mutableListOf<String>()
+            val hfToken = token
+            if (!hfToken.isNullOrBlank()) {
+                try {
+                    combined += client.listChatModels(hfToken)
+                } catch (error: Exception) {
+                    errors += "Hugging Face: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                }
             }
+            val routerToken = openRouterToken
+            if (!routerToken.isNullOrBlank()) {
+                try {
+                    combined += openRouterClient.listFreeModels(routerToken)
+                } catch (error: Exception) {
+                    errors += "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                }
+            }
+            models = combined.distinctBy { it.id }
+            modelError = errors.joinToString("\n")
+            modelsLoading = false
         }
     }
 
@@ -693,16 +773,17 @@ fun AIDevTeamApp() {
             addChatMessage(false, "برای شروع، از منوی برنامه وارد «کتابخانه مدل‌ها» شو و یک مدل را انتخاب کن.", requestConversationId)
             return
         }
-        val needsOnline = selectedModels.any { it != LocalModelCatalog.MODEL_ID }
-        if (needsOnline && token.isNullOrBlank()) {
-            addChatMessage(false, "برای استفاده از مدل‌های آنلاین، ابتدا افزونه Hugging Face را از تنظیمات متصل کن.", requestConversationId)
+        val hasConfiguredModel = selectedModels.any { id ->
+            when {
+                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
+                ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
+                else -> !token.isNullOrBlank()
+            }
+        }
+        if (!hasConfiguredModel) {
+            addChatMessage(false, "برای شروع، یک سرویس آنلاین را در تنظیمات وصل کن یا مدل آفلاین نصب‌شده را انتخاب کن.", requestConversationId)
             return
         }
-        if (LocalModelCatalog.MODEL_ID in selectedModels && !LocalModelCatalog.isInstalled(context)) {
-            addChatMessage(false, "مدل آفلاین انتخاب‌شده هنوز نصب نشده است. آن را از کتابخانه مدل‌ها دریافت کن.", requestConversationId)
-            return
-        }
-
         val orchestratorRequest = buildString {
             if (previousContext.isNotBlank()) {
                 append("خلاصه گفتگوی قبلی برای حفظ زمینه:\n")
@@ -721,6 +802,7 @@ fun AIDevTeamApp() {
                     token = activeToken,
                     modelPool = orderedModelPool,
                     parallelism = parallelism.toInt(),
+                    openRouterToken = openRouterToken.orEmpty(),
                     promptOverrides = prompts,
                     onProgress = { update -> progress[update.role.id] = update }
                 )
@@ -748,17 +830,17 @@ fun AIDevTeamApp() {
             activeTab = AppTab.MODELS
             return
         }
-        val needsOnline = modelPool.any { it != LocalModelCatalog.MODEL_ID }
-        if (needsOnline && token.isNullOrBlank()) {
-            workspaceBuildMessage = "برای مدل‌های آنلاین، ابتدا حساب Hugging Face را متصل کنید."
+        val hasConfiguredModel = modelPool.any { id ->
+            when {
+                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
+                ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
+                else -> !token.isNullOrBlank()
+            }
+        }
+        if (!hasConfiguredModel) {
+            workspaceBuildMessage = "ابتدا یک سرویس آنلاین را در تنظیمات وصل کنید یا مدل آفلاین نصب‌شده را انتخاب کنید."
             workspaceBuildError = true
             activeTab = AppTab.SETTINGS
-            return
-        }
-        if (LocalModelCatalog.MODEL_ID in modelPool && !LocalModelCatalog.isInstalled(context)) {
-            workspaceBuildMessage = "مدل آفلاین انتخاب شده ولی هنوز نصب نشده است."
-            workspaceBuildError = true
-            activeTab = AppTab.MODELS
             return
         }
         if (request.isBlank()) {
@@ -778,6 +860,7 @@ fun AIDevTeamApp() {
                     token = activeToken,
                     modelPool = modelPool,
                     parallelism = parallelism.toInt(),
+                    openRouterToken = openRouterToken.orEmpty(),
                     promptOverrides = prompts,
                     onProgress = { update ->
                         progress[update.role.id] = update
@@ -803,6 +886,8 @@ fun AIDevTeamApp() {
                     request = request,
                     token = activeToken,
                     modelId = modelPool.first(),
+                    openRouterToken = openRouterToken.orEmpty(),
+                    modelPool = modelPool,
                     specialistReport = specialistContext,
                     onStatus = { message ->
                         workspaceBuildMessage = message
@@ -1049,8 +1134,13 @@ fun AIDevTeamApp() {
                 )
                 AppTab.WORKSPACE -> WorkspaceScreen(
                     store = workspaceStore,
-                    canBuild = selectedModels.isNotEmpty() &&
-                        (token != null || selectedModels.all { it == LocalModelCatalog.MODEL_ID }),
+                    canBuild = selectedModels.any { id ->
+                        when {
+                            ModelRoutingPolicy.isLocalModel(id) -> localModelInstalled
+                            ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
+                            else -> !token.isNullOrBlank()
+                        }
+                    },
                     isBuilding = workspaceBuildRunning,
                     buildMessage = workspaceBuildMessage,
                     buildError = workspaceBuildError,
@@ -1110,7 +1200,7 @@ fun AIDevTeamApp() {
                     loading = modelsLoading,
                     error = modelError,
                     onRefresh = ::refreshModels,
-                    isConnected = token != null,
+                    isConnected = token != null || openRouterToken != null,
                     localModelInstalled = localModelInstalled,
                     localModelDownloading = localModelDownloading,
                     localModelProgress = localModelProgress?.fraction ?: 0f,
@@ -1150,6 +1240,13 @@ fun AIDevTeamApp() {
                         authMessage = ""
                         authError = false
                     },
+                    openRouterConnected = openRouterToken != null,
+                    openRouterKeyDraft = openRouterKeyDraft,
+                    onOpenRouterKeyDraftChange = { openRouterKeyDraft = it },
+                    openRouterMessage = openRouterMessage,
+                    openRouterError = openRouterError,
+                    onSaveOpenRouterKey = ::saveOpenRouterKey,
+                    onDisconnectOpenRouter = ::disconnectOpenRouter,
                     gitHubUsername = gitHubUser?.login,
                     gitHubDeviceAuthorization = gitHubDeviceAuthorization,
                     gitHubRepository = gitHubRepository,
@@ -1607,7 +1704,7 @@ private fun ModelsScreen(
                 Icon(Icons.Default.ModelTraining, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(model.id, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(model.id.removePrefix(OpenRouterClient.MODEL_ID_PREFIX), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(model.provider ?: "Inference Provider · چت", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 FilterChip(selected = selected, onClick = { onToggle(model) }, label = { Text(if (selected) "عضو تیم" else "افزودن") })
@@ -1642,6 +1739,13 @@ private fun SettingsScreen(
     deviceAuthorization: DeviceAuthorization?,
     onStartOAuth: () -> Unit,
     onDisconnect: () -> Unit,
+    openRouterConnected: Boolean,
+    openRouterKeyDraft: String,
+    onOpenRouterKeyDraftChange: (String) -> Unit,
+    openRouterMessage: String,
+    openRouterError: Boolean,
+    onSaveOpenRouterKey: () -> Unit,
+    onDisconnectOpenRouter: () -> Unit,
     gitHubUsername: String?,
     gitHubDeviceAuthorization: GitHubDeviceAuthorization?,
     gitHubRepository: String,
@@ -1736,6 +1840,72 @@ private fun SettingsScreen(
                             color = if (authError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                         )
                     }
+                }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("OpenRouter", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (openRouterConnected) "متصل · مدل‌های رایگان فعال" else "اتصال به چندین مدل هوش مصنوعی رایگان",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (openRouterConnected) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        }
+                    }
+                    if (!openRouterConnected) {
+                        OutlinedTextField(
+                            value = openRouterKeyDraft,
+                            onValueChange = onOpenRouterKeyDraftChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("کلید API") },
+                            placeholder = { Text("sk-or-...") },
+                            visualTransformation = PasswordVisualTransformation()
+                        )
+                        Button(
+                            onClick = onSaveOpenRouterKey,
+                            enabled = openRouterKeyDraft.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("ذخیره و اتصال")
+                        }
+                    } else {
+                        Text(
+                            "کلید فقط روی همین دستگاه و به‌صورت رمزگذاری‌شده نگهداری می‌شود.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(onClick = onDisconnectOpenRouter, modifier = Modifier.fillMaxWidth()) {
+                            Text("قطع اتصال OpenRouter")
+                        }
+                    }
+                    if (openRouterMessage.isNotBlank()) {
+                        Text(
+                            openRouterMessage,
+                            fontSize = 11.sp,
+                            color = if (openRouterError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    Text(
+                        "در کتابخانه مدل‌ها فقط مدل‌های دارای شناسه :free و مسیریاب خودکار رایگان نمایش داده می‌شوند؛ سهمیه رایگان محدود است.",
+                        fontSize = 10.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

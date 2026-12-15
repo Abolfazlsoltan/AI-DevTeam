@@ -1,10 +1,11 @@
 package com.aidevteam.workspace
 
 import com.aidevteam.data.HuggingFaceClient
+import com.aidevteam.data.OpenRouterClient
 import com.aidevteam.domain.SpecialistRegistry
 import org.json.JSONObject
-import com.aidevteam.offline.LocalModelCatalog
 import com.aidevteam.offline.LocalModelRuntime
+import com.aidevteam.domain.ModelProviderGateway
 import java.io.IOException
 
 data class WorkspaceBuildResult(
@@ -18,15 +19,22 @@ data class WorkspaceBuildResult(
  * The model never receives a write capability; all writes go through WorkspaceStore.
  */
 class WorkspaceBuildService(
-    private val client: HuggingFaceClient,
+    client: HuggingFaceClient,
     private val store: WorkspaceStore,
-    private val localRuntime: LocalModelRuntime? = null
+    private val localRuntime: LocalModelRuntime? = null,
+    private val gateway: ModelProviderGateway = ModelProviderGateway(
+        huggingFace = client,
+        openRouter = OpenRouterClient(),
+        localRuntime = localRuntime
+    )
 ) {
     suspend fun proposeChanges(
         projectId: String,
         request: String,
         token: String,
         modelId: String,
+        openRouterToken: String = "",
+        modelPool: List<String> = listOf(modelId),
         specialistReport: String = "",
         onStatus: (String) -> Unit = {}
     ): WorkspaceBuildResult {
@@ -100,20 +108,16 @@ class WorkspaceBuildService(
         """.trimIndent()
 
         onStatus("متخصص برنامه‌نویس در حال تولید پیشنهاد تغییر فایل‌هاست...")
-        val raw = if (modelId == LocalModelCatalog.MODEL_ID) {
-            val runtime = localRuntime
-                ?: throw IllegalStateException("موتور مدل آفلاین راه‌اندازی نشده است.")
-            runtime.complete(systemPrompt = systemPrompt, userPrompt = userPrompt)
-        } else {
-            if (token.isBlank()) throw IllegalStateException("برای مدل آنلاین باید Hugging Face متصل باشد.")
-            client.chatCompletion(
-                token = token,
-                model = modelId,
-                systemPrompt = systemPrompt,
-                userPrompt = userPrompt,
-                maxTokens = 6500
-            )
-        }
+        val completion = gateway.complete(
+            preferredModel = modelId,
+            candidates = modelPool,
+            huggingFaceToken = token,
+            openRouterToken = openRouterToken,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            maxTokens = 6500
+        )
+        val raw = completion.content
 
         onStatus("در حال بررسی مسیرها، حجم فایل‌ها و سطح ریسک تغییرات...")
         val json = extractJson(raw)
@@ -150,7 +154,7 @@ class WorkspaceBuildService(
         val batch = store.createChangeBatch(
             projectId = projectId,
             title = json.optString("title").ifBlank { "تغییرات پیشنهادی تیم" },
-            summary = json.optString("summary").ifBlank { "پیشنهاد تولیدشده توسط مدل ${modelId}" },
+            summary = json.optString("summary").ifBlank { "پیشنهاد تولیدشده توسط مدل ${completion.modelId}" },
             proposedChanges = changes
         )
         onStatus(
@@ -162,7 +166,7 @@ class WorkspaceBuildService(
                 "پیشنهاد آماده اعمال امن و ثبت نسخه پشتیبان است."
             }
         )
-        return WorkspaceBuildResult(batch, modelId, raw)
+        return WorkspaceBuildResult(batch, completion.modelId, raw)
     }
 
     private fun extractJson(raw: String): JSONObject {
