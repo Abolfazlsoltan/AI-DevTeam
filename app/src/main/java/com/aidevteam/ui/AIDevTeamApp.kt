@@ -145,20 +145,20 @@ private enum class AppTab {
     CHAT, WORKSPACE, TEAM, MODELS, SETTINGS
 }
 
-private data class ChatMessage(
+internal data class ChatMessage(
     val id: String,
     val fromUser: Boolean,
     val content: String
 )
 
-private data class ChatConversation(
+internal data class ChatConversation(
     val id: String,
     val title: String,
     val updatedAt: Long,
     val messages: List<ChatMessage>
 )
 
-private fun loadChatConversations(preferences: android.content.SharedPreferences): List<ChatConversation> {
+internal fun loadChatConversations(preferences: android.content.SharedPreferences): List<ChatConversation> {
     val raw = preferences.getString("chat_conversations", null)
     if (raw.isNullOrBlank()) {
         val legacy = preferences.getString("chat_messages", null) ?: return emptyList()
@@ -217,7 +217,7 @@ private fun decodeChatMessages(raw: String): List<ChatMessage> {
     }.getOrDefault(emptyList())
 }
 
-private fun saveChatConversations(
+internal fun saveChatConversations(
     preferences: android.content.SharedPreferences,
     conversations: List<ChatConversation>
 ) {
