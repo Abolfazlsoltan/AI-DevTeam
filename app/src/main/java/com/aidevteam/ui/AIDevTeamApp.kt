@@ -137,6 +137,13 @@ import com.aidevteam.update.AppUpdateInfo
 import com.aidevteam.update.AppUpdateManager
 import com.aidevteam.update.AppUpdateInstallResult
 import kotlinx.coroutines.Dispatchers
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import androidx.work.getWorkInfosForUniqueWorkFlow
+import com.aidevteam.background.AgentChatWorker
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -319,6 +326,25 @@ fun AIDevTeamApp() {
     }
     val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
     val chatMessages = activeConversation?.messages.orEmpty()
+    LaunchedEffect(activeConversationId) {
+        val conversationId = activeConversationId ?: return@LaunchedEffect
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow("chat-$conversationId")
+            .collect { infos ->
+                val state = infos.lastOrNull()?.state
+                projectRunning = state == androidx.work.WorkInfo.State.ENQUEUED ||
+                    state == androidx.work.WorkInfo.State.RUNNING ||
+                    state == androidx.work.WorkInfo.State.BLOCKED
+                if (state == androidx.work.WorkInfo.State.SUCCEEDED ||
+                    state == androidx.work.WorkInfo.State.FAILED ||
+                    state == androidx.work.WorkInfo.State.CANCELLED
+                ) {
+                    val latest = loadChatConversations(preferences)
+                    conversations.clear()
+                    conversations.addAll(latest)
+                }
+            }
+    }
     var token by remember { mutableStateOf(tokenStore.read()) }
     var openRouterToken by remember { mutableStateOf(openRouterTokenStore.read()) }
     var openRouterKeyDraft by rememberSaveable { mutableStateOf("") }
@@ -793,30 +819,23 @@ fun AIDevTeamApp() {
             append("درخواست جدید کاربر:\n")
             append(request)
         }
-        scope.launch {
-            projectRunning = true
-            progress.clear()
-            try {
-                val report = AgentOrchestrator(client, localRuntime).runProject(
-                    request = orchestratorRequest,
-                    token = activeToken,
-                    modelPool = orderedModelPool,
-                    parallelism = parallelism.toInt(),
-                    openRouterToken = openRouterToken.orEmpty(),
-                    promptOverrides = prompts,
-                    onProgress = { update -> progress[update.role.id] = update }
+        val work = OneTimeWorkRequestBuilder<AgentChatWorker>()
+            .setInputData(
+                workDataOf(
+                    AgentChatWorker.KEY_CONVERSATION_ID to requestConversationId,
+                    AgentChatWorker.KEY_REQUEST to orchestratorRequest,
+                    AgentChatWorker.KEY_MODEL_POOL to orderedModelPool.toTypedArray(),
+                    AgentChatWorker.KEY_PARALLELISM to parallelism.toInt()
                 )
-                addChatMessage(fromUser = false, content = report.finalReport, targetConversationId = requestConversationId)
-            } catch (error: Exception) {
-                addChatMessage(
-                    fromUser = false,
-                    content = "متأسفم، انجام این درخواست با مشکل روبه‌رو شد. ${error.message ?: "لطفاً دوباره تلاش کن."}",
-                    targetConversationId = requestConversationId
-                )
-            } finally {
-                projectRunning = false
-            }
-        }
+            )
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "chat-$requestConversationId",
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            work
+        )
+        projectRunning = true
+        progress.clear()
     }
 
     fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
