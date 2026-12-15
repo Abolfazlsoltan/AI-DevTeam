@@ -120,6 +120,21 @@ class WorkspacePolicyTest {
     }
 
     @Test
+    fun onlyExplicitlyDeletedWorkspacePathsAreSynced() {
+        val revisions = listOf(
+            FileRevision("p", "README.md", "old", 1L, 1),
+            FileRevision("p", "src/Main.kt", "old", 2L, 1),
+            FileRevision("p", ".env", "secret", 3L, 1)
+        )
+        val current = listOf(
+            WorkspaceFile("p", "src/Main.kt", "new", 4L, 2),
+            WorkspaceFile("p", "build.gradle.kts", "plugins {}", 5L, 1)
+        )
+
+        assertEquals(listOf("README.md"), WorkspacePolicy.findDeletedPaths(revisions, current))
+    }
+
+    @Test
     fun enforcesProjectFileAndBatchLimits() {
         assertEquals(256 * 1024, WorkspacePolicy.MAX_FILE_BYTES)
         assertEquals(5 * 1024 * 1024, WorkspacePolicy.MAX_PROJECT_BYTES)
