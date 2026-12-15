@@ -1707,6 +1707,22 @@ private fun ModelsScreen(
                 )
             }
         }
+        if (!isConnected) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Text(
+                        "برای فعال‌کردن مدل‌ها، از بخش تنظیمات کلید OpenRouter را ثبت کن. کلید به‌صورت رمزگذاری‌شده روی همین دستگاه نگهداری می‌شود.",
+                        modifier = Modifier.padding(14.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
         item {
             OutlinedTextField(
                 value = query,
@@ -1823,7 +1839,7 @@ private fun ModelsScreen(
                 singleLine = true,
                 label = { Text("شناسه مدل · مانند openrouter:vendor/model:free") }
             )
-            Button(onClick = onAddManualModel, enabled = manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
+            Button(onClick = onAddManualModel, enabled = isConnected && manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
         }
     }
 }
