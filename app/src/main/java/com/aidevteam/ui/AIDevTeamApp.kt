@@ -678,26 +678,22 @@ fun AIDevTeamApp() {
         scope.launch {
             modelsLoading = true
             modelError = ""
-            val combined = mutableListOf<HuggingFaceModel>()
             val errors = mutableListOf<String>()
-            val hfToken = token
-            if (!hfToken.isNullOrBlank()) {
-                try {
-                    combined += client.listChatModels(hfToken)
-                } catch (error: Exception) {
-                    errors += "Hugging Face: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
-                }
-            }
             val routerToken = openRouterToken
-            if (!routerToken.isNullOrBlank()) {
+            if (routerToken.isNullOrBlank()) {
+                modelError = "برای دریافت و انتخاب مدل، ابتدا کلید OpenRouter را در تنظیمات ثبت کن."
+                models = emptyList()
+            } else {
                 try {
-                    combined += openRouterClient.listFreeModels(routerToken)
+                    models = openRouterClient.listFreeModels(routerToken)
+                        .distinctBy { it.id }
+                        .filter { ModelRoutingPolicy.openRouterModelId(it.id) != null }
                 } catch (error: Exception) {
-                    errors += "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                    models = emptyList()
+                    errors += "OpenRouter: ${error.message ?: "دریافت مدل‌های رایگان ناموفق بود."}"
                 }
+                modelError = errors.joinToString("\n")
             }
-            models = combined.distinctBy { it.id }
-            modelError = errors.joinToString("\n")
             modelsLoading = false
         }
     }
@@ -1822,7 +1818,7 @@ private fun ModelsScreen(
                 onValueChange = onManualModelChange,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("شناسه مدل رایگان OpenRouter") }
+                label = { Text("شناسه مدل · مانند openrouter:vendor/model:free") }
             )
             Button(onClick = onAddManualModel, enabled = manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
         }
@@ -1865,7 +1861,7 @@ private fun SettingsScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { ScreenHeading("افزونه‌ها", "سرویس‌هایی که مدیر برای انجام کارها استفاده می‌کند") }
+        item { ScreenHeading("اتصال‌ها و مدل‌ها", "تنظیم مدل هوش مصنوعی و دسترسی امن GitHub برای اجرای پروژه‌ها") }
         item {
             AppUpdateCard(
                 updateInfo = appUpdateInfo,
@@ -1959,7 +1955,7 @@ private fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("OpenRouter", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (openRouterConnected) "متصل · مدل‌های رایگان فعال" else "اتصال به چندین مدل هوش مصنوعی رایگان",
+                                if (openRouterConnected) "متصل · مدل‌های رایگان فعال" else "یک مدل رایگان برای چت و ساخت پروژه",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
