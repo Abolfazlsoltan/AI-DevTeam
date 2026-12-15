@@ -496,7 +496,7 @@ fun AIDevTeamApp() {
             preferences.edit().putStringSet("selected_models", selectedModels).apply()
         }
 
-        modelError = errors.joinToString("\\n")
+        modelError = errors.joinToString("\n")
         modelsLoading = false
     }
 
@@ -590,7 +590,7 @@ fun AIDevTeamApp() {
                 }
             }
             models = combined.distinctBy { it.id }
-            modelError = errors.joinToString("\\n")
+            modelError = errors.joinToString("\n")
             modelsLoading = false
         }
     }
@@ -1879,7 +1879,7 @@ private fun SettingsScreen(
                             enabled = openRouterKeyDraft.isNotBlank(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Key, contentDescription = null)
+                            Icon(Icons.Default.Add, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("ذخیره و اتصال")
                         }
