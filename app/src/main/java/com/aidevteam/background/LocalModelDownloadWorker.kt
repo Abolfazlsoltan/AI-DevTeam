@@ -15,6 +15,8 @@ import androidx.work.workDataOf
 import com.aidevteam.MainActivity
 import com.aidevteam.offline.LocalModelCatalog
 import com.aidevteam.offline.LocalModelDownloader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 class LocalModelDownloadWorker(
     appContext: Context,
@@ -24,17 +26,20 @@ class LocalModelDownloadWorker(
         createChannel()
         setForeground(foregroundInfo("در حال آماده‌سازی دانلود مدل…"))
         return try {
+            val progressScope = CoroutineScope(kotlin.coroutines.coroutineContext)
             val result = LocalModelDownloader(applicationContext).download { progress ->
-                setProgress(workDataOf(
-                    KEY_DOWNLOADED to progress.downloadedBytes,
-                    KEY_TOTAL to progress.totalBytes,
-                    KEY_FRACTION to progress.fraction,
-                    KEY_SPEED to progress.bytesPerSecond
-                ))
-                setForeground(foregroundInfo(
-                    "دریافت ${LocalModelCatalog.formatBytes(progress.downloadedBytes)} از " +
-                        LocalModelCatalog.formatBytes(progress.totalBytes)
-                ))
+                progressScope.launch {
+                    setProgress(workDataOf(
+                        KEY_DOWNLOADED to progress.downloadedBytes,
+                        KEY_TOTAL to progress.totalBytes,
+                        KEY_FRACTION to progress.fraction,
+                        KEY_SPEED to progress.bytesPerSecond
+                    ))
+                    setForeground(foregroundInfo(
+                        "دریافت ${LocalModelCatalog.formatBytes(progress.downloadedBytes)} از " +
+                            LocalModelCatalog.formatBytes(progress.totalBytes)
+                    ))
+                }
             }
             Result.success(workDataOf(KEY_SHA256 to result.sha256))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
