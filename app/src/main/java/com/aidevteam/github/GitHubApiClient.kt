@@ -188,6 +188,7 @@ class GitHubApiClient {
         repository: String,
         project: WorkspaceProject,
         files: List<WorkspaceFile>,
+        deletedPaths: List<String> = emptyList(),
         title: String,
         summary: String,
         onStatus: (String) -> Unit = {}
@@ -207,6 +208,12 @@ class GitHubApiClient {
             WorkspacePolicy.validatePath(file.path)
             require(file.content.toByteArray(Charsets.UTF_8).size <= WorkspacePolicy.MAX_FILE_BYTES)
         }
+        val safeFilePaths = safeFiles.mapTo(mutableSetOf()) { it.path }
+        val safeDeletedPaths = deletedPaths
+            .map(WorkspacePolicy::validatePath)
+            .filterNot { it in safeFilePaths || WorkspacePolicy.isSensitivePath(it) }
+            .distinct()
+
 
         onStatus("در حال بررسی دسترسی مخزن GitHub...")
         val repositoryInfo = getRepositoryBlocking(token, fullName)
@@ -233,7 +240,7 @@ class GitHubApiClient {
         val baseTreeSha = parentCommit.optJSONObject("tree")?.optString("sha")
             ?.takeIf { it.isNotBlank() } ?: throw IOException("درخت فایل شاخه پایه دریافت نشد.")
 
-        onStatus("در حال بارگذاری ${safeFiles.size} فایل در GitHub...")
+        onStatus("در حال بارگذاری ${safeFiles.size} فایل و حذف ${safeDeletedPaths.size} فایل حذف‌شده در GitHub...")
         val semaphore = Semaphore(3)
         val blobs = coroutineScope {
             safeFiles.map { file ->
@@ -253,6 +260,17 @@ class GitHubApiClient {
                     .put("mode", "100644")
                     .put("type", "blob")
                     .put("sha", blob.second)
+            )
+        }
+        // A null SHA is GitHub's explicit tree-entry deletion marker. Only paths
+        // recorded as local deletions are sent; unrelated remote files are untouched.
+        safeDeletedPaths.forEach { path ->
+            treeEntries.put(
+                JSONObject()
+                    .put("path", path)
+                    .put("mode", "100644")
+                    .put("type", "blob")
+                    .put("sha", JSONObject.NULL)
             )
         }
         val treeBody = JSONObject()
@@ -307,6 +325,7 @@ class GitHubApiClient {
                     append("\n\n")
                     append("- Project: ").append(project.name).append("\n")
                     append("- Files published: ").append(safeFiles.size).append("\n")
+                    append("- Deleted files synchronized: ").append(safeDeletedPaths.size).append("\n")
                     append("- Sensitive files excluded: ").append(files.size - safeFiles.size).append("\n")
                     append("- Commit: ").append(commitSha).append("\n\n")
                     append("This pull request was created by AI DevTeam for review. ")
