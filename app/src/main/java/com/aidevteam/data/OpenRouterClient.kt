@@ -81,7 +81,7 @@ class OpenRouterClient {
                 "متن درخواست مدل خالی است."
             }
 
-            val allowedModels = modelIds.mapNotNull(ModelRoutingPolicy::openRouterModelId).distinct()
+            val allowedModels = modelIds.mapNotNull { ModelRoutingPolicy.openRouterModelId(it) }.distinct()
             if (allowedModels.isEmpty()) {
                 throw IllegalArgumentException("مدل رایگان معتبری برای OpenRouter انتخاب نشده است.")
             }
