@@ -1,5 +1,8 @@
 package com.aidevteam.background
 
+import com.aidevteam.data.OpenRouterClient
+import com.aidevteam.domain.ModelRoutingPolicy
+
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -34,38 +37,30 @@ class AgentChatWorker(
             ?: return Result.failure()
         val request = inputData.getString(KEY_REQUEST)?.takeIf { it.isNotBlank() }
             ?: return Result.failure()
-        val modelPool = inputData.getStringArray(KEY_MODEL_POOL)?.toList().orEmpty()
-        if (modelPool.isEmpty()) return Result.failure()
-        val parallelism = inputData.getInt(KEY_PARALLELISM, 5).coerceIn(1, 10)
+        val modelIds = inputData.getStringArray(KEY_MODEL_POOL)?.toList().orEmpty()
+        val modelId = modelIds.singleOrNull()
+            ?.takeIf { ModelRoutingPolicy.openRouterModelId(it) != null }
+            ?: return Result.failure()
 
         createNotificationChannel()
-        setForeground(foregroundInfo("در حال آماده‌سازی تیم هوش مصنوعی…"))
+        setForeground(foregroundInfo("در حال پاسخ‌گویی با مدل رایگان OpenRouter…"))
 
         val preferences = applicationContext.getSharedPreferences("app_preferences", Context.MODE_PRIVATE)
-        val token = SecureTokenStore(applicationContext).read().orEmpty()
-        val openRouterToken = SecureOpenRouterTokenStore(applicationContext).read().orEmpty()
-        val prompts = AgentPromptStore(applicationContext).loadAll()
-        val runtime = LocalModelRuntimeHolder.get(applicationContext)
+        val apiKey = SecureOpenRouterTokenStore(applicationContext).read().orEmpty()
+        if (apiKey.isBlank()) {
+            appendAssistantMessage(preferences, conversationId, "کلید OpenRouter تنظیم نشده است.")
+            return Result.failure()
+        }
 
         return try {
-            val report = AgentOrchestrator(HuggingFaceClient(), runtime).runProject(
-                request = request,
-                token = token,
-                modelPool = modelPool,
-                parallelism = parallelism,
-                openRouterToken = openRouterToken,
-                promptOverrides = prompts,
-                onProgress = { update ->
-                    setProgress(
-                        androidx.work.workDataOf(
-                            "role" to update.role.title,
-                            "status" to update.status.name
-                        )
-                    )
-                    setForeground(foregroundInfo("در حال کار: ${update.role.title}"))
-                }
+            val completion = OpenRouterClient().chatCompletion(
+                apiKey = apiKey,
+                modelIds = listOf(modelId),
+                systemPrompt = "تو دستیار هوش مصنوعی دقیق و مفید هستی. پاسخ را روشن، عملی و به زبان کاربر بنویس. اگر مطمئن نیستی، صادقانه بگو.",
+                userPrompt = request,
+                maxTokens = 3000
             )
-            appendAssistantMessage(preferences, conversationId, report.finalReport)
+            appendAssistantMessage(preferences, conversationId, completion.content)
             notifyReplyReady()
             Result.success()
         } catch (cancelled: CancellationException) {
@@ -74,7 +69,7 @@ class AgentChatWorker(
             appendAssistantMessage(
                 preferences,
                 conversationId,
-                "متأسفم، انجام این درخواست با مشکل روبه‌رو شد. ${error.message ?: "لطفاً دوباره تلاش کن."}"
+                "پاسخ از OpenRouter دریافت نشد. ${error.message ?: "لطفاً اتصال و کلید API را بررسی کن."}"
             )
             Result.failure()
         }

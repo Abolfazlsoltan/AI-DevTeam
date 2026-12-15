@@ -869,49 +869,38 @@ fun AIDevTeamApp() {
             ?: createNewChat()
         val previousContext = conversations.firstOrNull { it.id == requestConversationId }
             ?.messages.orEmpty().takeLast(16).joinToString("\n") { message ->
-                "${if (message.fromUser) "کاربر" else "مدیر"}: ${message.content}"
+                "${if (message.fromUser) "کاربر" else "دستیار"}: ${message.content}"
             }
         addChatMessage(fromUser = true, content = request, targetConversationId = requestConversationId)
         chatDraft = ""
 
-        // Selecting the downloaded local model explicitly switches this request to offline-only mode.
-        // A single local runtime cannot benefit from parallel specialist inference on a phone.
-        val orderedModelPool = if (LocalModelCatalog.MODEL_ID in selectedModels) {
-            listOf(LocalModelCatalog.MODEL_ID)
-        } else {
-            selectedModels.sorted()
+        val modelId = selectedModels.sorted().firstOrNull {
+            ModelRoutingPolicy.openRouterModelId(it) != null
         }
-        if (selectedModels.isEmpty()) {
-            addChatMessage(false, "برای شروع، از منوی برنامه وارد «کتابخانه مدل‌ها» شو و یک مدل را انتخاب کن.", requestConversationId)
+        if (modelId == null) {
+            addChatMessage(false, "برای اجرای دستیار، یک مدل رایگان OpenRouter را انتخاب کن.", requestConversationId)
             return
         }
-        val hasConfiguredModel = selectedModels.any { id ->
-            when {
-                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
-                ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
-                else -> !token.isNullOrBlank()
-            }
-        }
-        if (!hasConfiguredModel) {
-            addChatMessage(false, "برای شروع، یک سرویس آنلاین را در تنظیمات وصل کن یا مدل آفلاین نصب‌شده را انتخاب کن.", requestConversationId)
+        if (openRouterToken.isNullOrBlank()) {
+            addChatMessage(false, "ابتدا کلید OpenRouter را در تنظیمات وارد کن.", requestConversationId)
             return
         }
-        val orchestratorRequest = buildString {
+
+        val prompt = buildString {
             if (previousContext.isNotBlank()) {
                 append("خلاصه گفتگوی قبلی برای حفظ زمینه:\n")
                 append(previousContext)
                 append("\n\n")
             }
-            append("درخواست جدید کاربر:\n")
+            append("درخواست کاربر:\n")
             append(request)
         }
         val work = OneTimeWorkRequestBuilder<AgentChatWorker>()
             .setInputData(
                 workDataOf(
                     AgentChatWorker.KEY_CONVERSATION_ID to requestConversationId,
-                    AgentChatWorker.KEY_REQUEST to orchestratorRequest,
-                    AgentChatWorker.KEY_MODEL_POOL to orderedModelPool.toTypedArray(),
-                    AgentChatWorker.KEY_PARALLELISM to if (orderedModelPool.size == 1 && ModelRoutingPolicy.isLocalModel(orderedModelPool.first())) 1 else parallelism.toInt()
+                    AgentChatWorker.KEY_REQUEST to prompt,
+                    AgentChatWorker.KEY_MODEL_POOL to arrayOf(modelId)
                 )
             )
             .build()
@@ -925,28 +914,18 @@ fun AIDevTeamApp() {
     }
 
     fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
-        val activeToken = token.orEmpty()
-        // If the local model is selected, keep this build fully offline and sequential.
-        val modelPool = if (LocalModelCatalog.MODEL_ID in selectedModels) {
-            listOf(LocalModelCatalog.MODEL_ID)
-        } else {
-            selectedModels.sorted()
+        val modelId = selectedModels.sorted().firstOrNull {
+            ModelRoutingPolicy.openRouterModelId(it) != null
         }
-        if (modelPool.isEmpty()) {
-            workspaceBuildMessage = "ابتدا دست‌کم یک مدل انتخاب کنید."
+        if (modelId == null) {
+            workspaceBuildMessage = "برای ساخت تغییرات فایل، یک مدل رایگان OpenRouter انتخاب کن."
             workspaceBuildError = true
             activeTab = AppTab.MODELS
             return
         }
-        val hasConfiguredModel = modelPool.any { id ->
-            when {
-                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
-                ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
-                else -> !token.isNullOrBlank()
-            }
-        }
-        if (!hasConfiguredModel) {
-            workspaceBuildMessage = "ابتدا یک سرویس آنلاین را در تنظیمات وصل کنید یا مدل آفلاین نصب‌شده را انتخاب کنید."
+        val apiKey = openRouterToken.orEmpty()
+        if (apiKey.isBlank()) {
+            workspaceBuildMessage = "ابتدا کلید OpenRouter را در تنظیمات وارد کن."
             workspaceBuildError = true
             activeTab = AppTab.SETTINGS
             return
@@ -958,45 +937,18 @@ fun AIDevTeamApp() {
         }
         scope.launch {
             workspaceBuildRunning = true
-            workspaceBuildMessage = "مدیر پروژه در حال انتخاب متخصصان است..."
+            workspaceBuildMessage = "ایجنت برنامه‌نویس در حال بررسی فایل‌های پروژه است..."
             workspaceBuildError = false
             workspacePendingBatch = null
             progress.clear()
             try {
-                val report = AgentOrchestrator(client, localRuntime).runProject(
-                    request = request,
-                    token = activeToken,
-                    modelPool = modelPool,
-                    parallelism = if (modelPool.size == 1 && ModelRoutingPolicy.isLocalModel(modelPool.first())) 1 else parallelism.toInt(),
-                    openRouterToken = openRouterToken.orEmpty(),
-                    promptOverrides = prompts,
-                    onProgress = { update ->
-                        progress[update.role.id] = update
-                        workspaceBuildMessage = when (update.status) {
-                            AgentStatus.RUNNING -> "در حال کار: ${update.role.title}"
-                            AgentStatus.COMPLETED -> "تکمیل: ${update.role.title}"
-                            AgentStatus.FAILED -> "خطا در متخصص: ${update.role.title}"
-                            AgentStatus.QUEUED -> "در صف: ${update.role.title}"
-                        }
-                    }
-                )
-                val specialistContext = buildString {
-                    append(report.finalReport)
-                    report.agents.filter { it.status == AgentStatus.COMPLETED }.forEach { agent ->
-                        append("\n\n## ")
-                        append(agent.role.title)
-                        append("\n")
-                        append(agent.output.take(4_000))
-                    }
-                }
-                val result = WorkspaceBuildService(client, workspaceStore, localRuntime).proposeChanges(
+                val result = WorkspaceBuildService(client, workspaceStore).proposeChanges(
                     projectId = project.id,
                     request = request,
-                    token = activeToken,
-                    modelId = modelPool.first(),
-                    openRouterToken = openRouterToken.orEmpty(),
-                    modelPool = modelPool,
-                    specialistReport = specialistContext,
+                    token = "",
+                    modelId = modelId,
+                    openRouterToken = apiKey,
+                    modelPool = listOf(modelId),
                     onStatus = { message ->
                         workspaceBuildMessage = message
                         workspaceBuildError = false
