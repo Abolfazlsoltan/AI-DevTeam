@@ -561,7 +561,7 @@ fun AIDevTeamApp() {
     fun disconnectOpenRouter() {
         openRouterTokenStore.clear()
         openRouterToken = null
-        selectedModels = selectedModels.filterNot(ModelRoutingPolicy::isOpenRouterModel).toSet()
+        selectedModels = selectedModels.filterNot { ModelRoutingPolicy.isOpenRouterModel(it) }.toSet()
         preferences.edit().putStringSet("selected_models", selectedModels).apply()
         openRouterMessage = "اتصال OpenRouter قطع شد."
         openRouterError = false
@@ -784,11 +784,6 @@ fun AIDevTeamApp() {
             addChatMessage(false, "برای شروع، یک سرویس آنلاین را در تنظیمات وصل کن یا مدل آفلاین نصب‌شده را انتخاب کن.", requestConversationId)
             return
         }
-        if (LocalModelCatalog.MODEL_ID in selectedModels && !LocalModelCatalog.isInstalled(context)) {
-            addChatMessage(false, "مدل آفلاین انتخاب‌شده هنوز نصب نشده است. آن را از کتابخانه مدل‌ها دریافت کن.", requestConversationId)
-            return
-        }
-
         val orchestratorRequest = buildString {
             if (previousContext.isNotBlank()) {
                 append("خلاصه گفتگوی قبلی برای حفظ زمینه:\n")
