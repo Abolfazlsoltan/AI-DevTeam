@@ -92,7 +92,9 @@ class LocalModelRuntime(context: Context) {
         // itself consumes memory, but it is precisely the instance we need to reuse.
         if (engine != null && loadedPath == absolutePath) return
 
-        LocalModelCatalog.requireInferenceMemory(appContext)
+        // Do not hard-block inference based on a free-RAM snapshot. Android's available
+        // memory fluctuates and the model may still initialize successfully. GPU/CPU
+        // initialization errors are surfaced to the user if the device truly cannot run it.
         engine?.let { old ->
             engine = null
             loadedPath = null
