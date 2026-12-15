@@ -166,7 +166,12 @@ class HuggingFaceClient {
                     ?.takeIf { it.isNotBlank() }
                     ?: json?.optString("message")?.takeIf { it.isNotBlank() }
                     ?: "HTTP ${response.code}"
-                throw IOException(detail)
+                throw ModelProviderException(
+                    provider = "Hugging Face",
+                    statusCode = response.code,
+                    retryAfterSeconds = response.header("Retry-After")?.toLongOrNull(),
+                    detail = detail.take(300)
+                )
             }
             return json ?: throw IOException("پاسخ سرور قابل‌خواندن نیست.")
         }
