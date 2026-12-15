@@ -269,6 +269,7 @@ fun AIDevTeamApp() {
     var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var appUpdateStatus by remember { mutableStateOf("") }
     var appUpdateBusy by remember { mutableStateOf(false) }
+    var appUpdateDownloaded by remember { mutableStateOf(false) }
 
     fun checkForAppUpdate() {
         if (appUpdateBusy) return
@@ -293,24 +294,36 @@ fun AIDevTeamApp() {
     fun installAppUpdate() {
         val available = appUpdateInfo ?: return
         if (appUpdateBusy) return
-        scope.launch {
-            appUpdateBusy = true
-            appUpdateStatus = "در حال دریافت و بررسی فایل نصب..."
-            try {
-                when (appUpdateManager.downloadAndInstall(available.sha256)) {
-                    AppUpdateInstallResult.PERMISSION_REQUIRED -> {
-                        appUpdateStatus = "اجازه نصب برای AI DevTeam باز شد. پس از فعال‌سازی، به برنامه برگرد و دوباره «دانلود و نصب» را بزن."
+        if (appUpdateDownloaded) {
+            scope.launch {
+                appUpdateBusy = true
+                try {
+                    when (appUpdateManager.downloadAndInstall(available.sha256)) {
+                        AppUpdateInstallResult.PERMISSION_REQUIRED -> {
+                            appUpdateStatus = "اجازه نصب برای AI DevTeam باز شد. پس از فعال‌سازی، دوباره «دانلود و نصب» را بزن."
+                        }
+                        AppUpdateInstallResult.INSTALLER_OPENED -> {
+                            appUpdateStatus = "فایل دریافت و اعتبارسنجی شد؛ تأیید نهایی را در پنجره نصب اندروید انجام بده."
+                        }
                     }
-                    AppUpdateInstallResult.INSTALLER_OPENED -> {
-                        appUpdateStatus = "نسخه دریافت و اعتبارسنجی شد؛ تأیید نهایی را در پنجره نصب اندروید انجام بده."
-                    }
+                } catch (error: Exception) {
+                    appUpdateStatus = error.message ?: "نصب نسخه جدید ناموفق بود."
+                } finally {
+                    appUpdateBusy = false
                 }
-            } catch (error: Exception) {
-                appUpdateStatus = error.message ?: "دریافت یا نصب نسخه جدید ناموفق بود."
-            } finally {
-                appUpdateBusy = false
             }
+            return
         }
+        val work = OneTimeWorkRequestBuilder<com.aidevteam.background.AppUpdateDownloadWorker>()
+            .setInputData(workDataOf(com.aidevteam.background.AppUpdateDownloadWorker.KEY_SHA256 to available.sha256))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "app-update-download",
+            ExistingWorkPolicy.KEEP,
+            work
+        )
+        appUpdateBusy = true
+        appUpdateStatus = "دانلود نسخه در پس‌زمینه آغاز شد؛ در صورت قطع شدن، از همان نقطه ادامه می‌یابد."
     }
 
     var activeTab by rememberSaveable { mutableStateOf(AppTab.CHAT) }
@@ -326,6 +339,36 @@ fun AIDevTeamApp() {
     }
     val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
     val chatMessages = activeConversation?.messages.orEmpty()
+    LaunchedEffect(Unit) {
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow("app-update-download")
+            .collect { infos ->
+                val info = infos.lastOrNull() ?: return@collect
+                when (info.state) {
+                    androidx.work.WorkInfo.State.ENQUEUED,
+                    androidx.work.WorkInfo.State.RUNNING,
+                    androidx.work.WorkInfo.State.BLOCKED -> {
+                        appUpdateBusy = true
+                        appUpdateStatus = "در حال دریافت فایل به‌روزرسانی در پس‌زمینه…"
+                    }
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        appUpdateBusy = false
+                        appUpdateDownloaded = true
+                        appUpdateStatus = "دانلود کامل و فایل تأیید شد. برای نصب، دوباره «دانلود و نصب» را بزن."
+                    }
+                    androidx.work.WorkInfo.State.FAILED -> {
+                        appUpdateBusy = false
+                        appUpdateStatus = info.outputData.getString(com.aidevteam.background.AppUpdateDownloadWorker.KEY_ERROR)
+                            ?: "دانلود متوقف شد؛ با تلاش دوباره از فایل ناقص ادامه می‌یابد."
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> {
+                        appUpdateBusy = false
+                        appUpdateStatus = "دانلود متوقف شد؛ فایل دریافت‌شده حفظ شده است."
+                    }
+                    else -> Unit
+                }
+            }
+    }
     LaunchedEffect(Unit) {
         WorkManager.getInstance(context)
             .getWorkInfosForUniqueWorkFlow("local-model-download")
