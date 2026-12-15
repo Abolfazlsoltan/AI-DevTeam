@@ -871,9 +871,13 @@ fun AIDevTeamApp() {
         addChatMessage(fromUser = true, content = request, targetConversationId = requestConversationId)
         chatDraft = ""
 
-        val orderedModelPool = selectedModels.sortedWith(
-            compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
-        )
+        // Selecting the downloaded local model explicitly switches this request to offline-only mode.
+        // A single local runtime cannot benefit from parallel specialist inference on a phone.
+        val orderedModelPool = if (LocalModelCatalog.MODEL_ID in selectedModels) {
+            listOf(LocalModelCatalog.MODEL_ID)
+        } else {
+            selectedModels.sorted()
+        }
         if (selectedModels.isEmpty()) {
             addChatMessage(false, "برای شروع، از منوی برنامه وارد «کتابخانه مدل‌ها» شو و یک مدل را انتخاب کن.", requestConversationId)
             return
@@ -904,7 +908,7 @@ fun AIDevTeamApp() {
                     AgentChatWorker.KEY_CONVERSATION_ID to requestConversationId,
                     AgentChatWorker.KEY_REQUEST to orchestratorRequest,
                     AgentChatWorker.KEY_MODEL_POOL to orderedModelPool.toTypedArray(),
-                    AgentChatWorker.KEY_PARALLELISM to parallelism.toInt()
+                    AgentChatWorker.KEY_PARALLELISM to if (orderedModelPool.size == 1 && ModelRoutingPolicy.isLocalModel(orderedModelPool.first())) 1 else parallelism.toInt()
                 )
             )
             .build()
@@ -919,9 +923,12 @@ fun AIDevTeamApp() {
 
     fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
         val activeToken = token.orEmpty()
-        val modelPool = selectedModels.sortedWith(
-            compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
-        )
+        // If the local model is selected, keep this build fully offline and sequential.
+        val modelPool = if (LocalModelCatalog.MODEL_ID in selectedModels) {
+            listOf(LocalModelCatalog.MODEL_ID)
+        } else {
+            selectedModels.sorted()
+        }
         if (modelPool.isEmpty()) {
             workspaceBuildMessage = "ابتدا دست‌کم یک مدل انتخاب کنید."
             workspaceBuildError = true
@@ -957,7 +964,7 @@ fun AIDevTeamApp() {
                     request = request,
                     token = activeToken,
                     modelPool = modelPool,
-                    parallelism = parallelism.toInt(),
+                    parallelism = if (modelPool.size == 1 && ModelRoutingPolicy.isLocalModel(modelPool.first())) 1 else parallelism.toInt(),
                     openRouterToken = openRouterToken.orEmpty(),
                     promptOverrides = prompts,
                     onProgress = { update ->
@@ -1391,46 +1398,113 @@ private fun ChatScreen(
     onSend: () -> Unit
 ) {
     val listState = rememberLazyListState()
+    val suggestions = listOf(
+        "یک برنامه حرفه‌ای برایم طراحی کن",
+        "این ایده را تحلیل و مرحله‌بندی کن",
+        "کد من را بررسی و اشکال‌زدایی کن"
+    )
     LaunchedEffect(messages.size, isThinking, progress.size) {
         val lastItem = messages.size + if (isThinking) 1 else 0
         if (lastItem > 0) listState.animateScrollToItem(lastItem - 1)
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (messages.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(28.dp),
-                contentAlignment = Alignment.Center
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Box(
+                    modifier = Modifier.size(39.dp).clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF7867F5), Color(0xFF28B9A7)))),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        Modifier.size(58.dp).clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF8F74FF), Color(0xFF49CDBE)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                    }
-                    Text("چه کاری برات انجام بدم؟", fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+                }
+                Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("AI DevTeam", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "درخواستت رو بنویس؛ مدیر تیم متخصصان لازم رو انتخاب می‌کنه و کار رو پیش می‌بره.",
-                        fontSize = 13.sp,
-                        lineHeight = 21.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        if (isThinking) "تیم در حال پردازش درخواست توست" else "مدیر هوشمند · آماده همکاری",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (isThinking) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (isThinking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary))
+                        Text(if (isThinking) "در حال کار" else "آنلاین / محلی", fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        if (messages.isEmpty()) {
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier.size(82.dp).clip(RoundedCornerShape(27.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF7567F8), Color(0xFF35C6B4)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("از ایده تا اجرا، کنارتم.", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "درخواستت را بنویس؛ مدیر تیم آن را تحلیل می‌کند و متخصصان مناسب را برای انجامش هماهنگ می‌کند.",
+                    modifier = Modifier.padding(top = 9.dp, bottom = 22.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    suggestions.forEachIndexed { index, suggestion ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { onDraftChange(suggestion) },
+                            shape = RoundedCornerShape(15.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    when (index) {
+                                        0 -> Icons.Default.RocketLaunch
+                                        1 -> Icons.Default.ModelTraining
+                                        else -> Icons.Default.Code
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(suggestion, modifier = Modifier.weight(1f).padding(start = 10.dp), fontSize = 12.sp)
+                                Text("›", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp)
+                            }
+                        }
+                    }
                 }
             }
         } else {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 17.dp,
-                    vertical = 18.dp
-                ),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 17.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
                 items(messages, key = { it.id }) { message ->
@@ -1448,11 +1522,9 @@ private fun ChatScreen(
                                 Text("مدیر در حال هماهنگی تیم است…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 val active = progress.filter { it.status == AgentStatus.RUNNING }.map { it.role.title }
                                 if (active.isNotEmpty()) {
-                                    Text(
-                                        active.joinToString("، "),
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Text(active.joinToString("، "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Text("در حال آماده‌سازی متخصصان", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1461,18 +1533,22 @@ private fun ChatScreen(
             }
         }
 
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            tonalElevation = 2.dp
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
+        Surface(color = MaterialTheme.colorScheme.background, tonalElevation = 3.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                if (isThinking) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp)
+                        Text("پاسخ در حال تولید است…", modifier = Modifier.padding(start = 8.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(25.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
@@ -1481,12 +1557,8 @@ private fun ChatScreen(
                         BasicTextField(
                             value = draft,
                             onValueChange = onDraftChange,
-                            modifier = Modifier.weight(1f).heightIn(min = 40.dp, max = 140.dp).padding(vertical = 10.dp),
-                            textStyle = TextStyle(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp
-                            ),
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp, max = 140.dp).padding(vertical = 11.dp),
+                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, lineHeight = 22.sp),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !isThinking) onSend() }),
@@ -1495,11 +1567,7 @@ private fun ChatScreen(
                             decorationBox = { innerTextField ->
                                 Box {
                                     if (draft.isBlank()) {
-                                        Text(
-                                            "پیامی برای مدیر بنویس…",
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 14.sp
-                                        )
+                                        Text("پیامت را اینجا بنویس…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                     }
                                     innerTextField()
                                 }
@@ -1507,17 +1575,24 @@ private fun ChatScreen(
                         )
                         IconButton(
                             onClick = onSend,
-                            enabled = draft.isNotBlank() && !isThinking
+                            enabled = draft.isNotBlank() && !isThinking,
+                            modifier = Modifier.size(43.dp).clip(CircleShape)
+                                .background(if (draft.isNotBlank() && !isThinking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                         ) {
-                            Icon(Icons.Default.Send, contentDescription = "ارسال", tint = if (draft.isNotBlank() && !isThinking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Default.Send, contentDescription = "ارسال پیام", tint = if (draft.isNotBlank() && !isThinking) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
+                Text(
+                    "پاسخ‌ها ممکن است بسته به مدل انتخاب‌شده متفاوت باشند.",
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp),
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 }
-
 @Composable
 private fun ChatMessageRow(message: ChatMessage) {
     if (message.fromUser) {
