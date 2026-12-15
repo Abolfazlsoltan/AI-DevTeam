@@ -62,27 +62,28 @@ class LocalModelDownloader(context: Context) {
         }
 
         val partial = File(destination.absolutePath + ".part")
-        if (partial.exists() && !partial.delete()) {
-            throw IOException("فایل ناقص قبلی پاک نشد.")
+        var resumeFrom = partial.takeIf { it.isFile }?.length() ?: 0L
+        if (resumeFrom >= model.expectedBytes || resumeFrom < 0L) {
+            partial.delete()
+            resumeFrom = 0L
         }
 
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(model.downloadUrl)
             .get()
             .header("User-Agent", "AI-DevTeam-Android/0.1")
             .header("Accept", "application/octet-stream")
-            .build()
+        if (resumeFrom > 0L) requestBuilder.header("Range", "bytes=$resumeFrom-")
+        val request = requestBuilder.build()
 
         return suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             continuation.invokeOnCancellation {
                 call.cancel()
-                partial.delete()
             }
 
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, error: IOException) {
-                    partial.delete()
                     if (continuation.isActive) {
                         continuation.resumeWithException(error)
                     }
@@ -91,24 +92,46 @@ class LocalModelDownloader(context: Context) {
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         response.use { http ->
-                            if (!http.isSuccessful) {
+                            val append = resumeFrom > 0L && http.code == 206
+                            if (resumeFrom > 0L && http.code == 200) {
+                                // Server ignored Range; safely restart this transfer from byte zero.
+                                resumeFrom = 0L
+                            } else if (resumeFrom > 0L && http.code != 206) {
+                                throw IOException("سرور ادامه دانلود را نپذیرفت (HTTP ${http.code})؛ فایل ناقص برای تلاش بعدی نگه داشته شد.")
+                            } else if (!http.isSuccessful) {
                                 throw IOException("دریافت مدل ناموفق بود (HTTP ${http.code}).")
                             }
                             val body = http.body ?: throw IOException("پاسخ سرور فایل مدل را ندارد.")
-                            val total = body.contentLength().takeIf { it > 0L } ?: model.expectedBytes
+                            if (append) {
+                                val rangeStart = Regex("^bytes (\\d+)-").find(http.header("Content-Range").orEmpty())
+                                    ?.groupValues?.getOrNull(1)?.toLongOrNull()
+                                if (rangeStart != resumeFrom) throw IOException("محدوده ادامه دانلود با فایل ناقص هم‌خوانی ندارد.")
+                            }
+                            val responseLength = body.contentLength()
+                            val total = if (responseLength > 0L) responseLength + resumeFrom else model.expectedBytes
                             if (total < model.minimumBytes) {
                                 throw IOException("اندازه فایل دریافتی غیرعادی است؛ دانلود لغو شد.")
                             }
 
                             val digest = MessageDigest.getInstance("SHA-256")
-                            var downloaded = 0L
+                            if (append && partial.exists()) {
+                                partial.inputStream().buffered().use { existing ->
+                                    val existingBuffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val count = existing.read(existingBuffer)
+                                        if (count < 0) break
+                                        digest.update(existingBuffer, 0, count)
+                                    }
+                                }
+                            }
+                            var downloaded = resumeFrom
                             var lastReportAt = System.nanoTime()
                             var lastReportBytes = 0L
                             val startedAt = System.nanoTime()
                             val buffer = ByteArray(64 * 1024)
 
                             body.byteStream().use { input ->
-                                FileOutputStream(partial).use { output ->
+                                FileOutputStream(partial, append).use { output ->
                                     while (true) {
                                         if (!continuation.isActive) {
                                             call.cancel()
@@ -143,7 +166,7 @@ class LocalModelDownloader(context: Context) {
                             if (downloaded < model.minimumBytes) {
                                 throw IOException("فایل دانلودشده از حداقل اندازه مورد انتظار کوچک‌تر است.")
                             }
-                            if (body.contentLength() > 0L && downloaded != body.contentLength()) {
+                            if (downloaded < total || downloaded < model.minimumBytes) {
                                 throw IOException("دانلود کامل نشد؛ اندازه فایل با مقدار اعلام‌شده سرور برابر نیست.")
                             }
 
@@ -184,7 +207,6 @@ class LocalModelDownloader(context: Context) {
                             }
                         }
                     } catch (error: Exception) {
-                        partial.delete()
                         if (continuation.isActive) {
                             continuation.resumeWithException(
                                 if (error is IOException) error else IOException(error.message ?: "دانلود مدل ناموفق بود.", error)
