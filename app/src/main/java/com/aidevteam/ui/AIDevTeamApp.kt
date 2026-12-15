@@ -869,7 +869,6 @@ fun AIDevTeamApp() {
         addChatMessage(fromUser = true, content = request, targetConversationId = requestConversationId)
         chatDraft = ""
 
-        val activeToken = token.orEmpty()
         val orderedModelPool = selectedModels.sortedWith(
             compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
         )
