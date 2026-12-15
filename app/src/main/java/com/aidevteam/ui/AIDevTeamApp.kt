@@ -1169,6 +1169,8 @@ fun AIDevTeamApp() {
                     draft = chatDraft,
                     onDraftChange = { chatDraft = it },
                     isThinking = projectRunning,
+                    isConfigured = !openRouterToken.isNullOrBlank() &&
+                        selectedModels.any { ModelRoutingPolicy.openRouterModelId(it) != null },
                     progress = progress.values.toList(),
                     onSend = { startProject(chatDraft) }
                 )
@@ -1336,6 +1338,7 @@ private fun ChatScreen(
     draft: String,
     onDraftChange: (String) -> Unit,
     isThinking: Boolean,
+    isConfigured: Boolean,
     progress: List<AgentProgress>,
     onSend: () -> Unit
 ) {
@@ -1369,7 +1372,7 @@ private fun ChatScreen(
                 Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("AI DevTeam", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (isThinking) "دستیار در حال پردازش درخواست توست" else "دستیار هوشمند · آماده پاسخ‌گویی",
+                        if (isThinking) "دستیار در حال پردازش درخواست توست" else if (isConfigured) "دستیار تک‌مدلی · OpenRouter" else "برای شروع، OpenRouter را متصل کن",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1384,7 +1387,7 @@ private fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(if (isThinking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary))
-                        Text(if (isThinking) "در حال پاسخ" else "آماده", fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                        Text(if (isThinking) "در حال پاسخ" else if (isConfigured) "آماده" else "نیازمند تنظیم", fontSize = 9.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1883,7 +1886,7 @@ private fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Hugging Face", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                username?.let { "متصل به‌عنوان $it" } ?: "مدل‌های هوش مصنوعی",
+                                username?.let { "متصل به‌عنوان $it" } ?: "اختیاری · برای چت و ساخت پروژه لازم نیست",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
