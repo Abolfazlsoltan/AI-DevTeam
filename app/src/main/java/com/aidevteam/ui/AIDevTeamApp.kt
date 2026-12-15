@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Add
@@ -137,6 +140,12 @@ import com.aidevteam.update.AppUpdateInfo
 import com.aidevteam.update.AppUpdateManager
 import com.aidevteam.update.AppUpdateInstallResult
 import kotlinx.coroutines.Dispatchers
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.aidevteam.background.AgentChatWorker
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -145,20 +154,20 @@ private enum class AppTab {
     CHAT, WORKSPACE, TEAM, MODELS, SETTINGS
 }
 
-private data class ChatMessage(
+internal data class ChatMessage(
     val id: String,
     val fromUser: Boolean,
     val content: String
 )
 
-private data class ChatConversation(
+internal data class ChatConversation(
     val id: String,
     val title: String,
     val updatedAt: Long,
     val messages: List<ChatMessage>
 )
 
-private fun loadChatConversations(preferences: android.content.SharedPreferences): List<ChatConversation> {
+internal fun loadChatConversations(preferences: android.content.SharedPreferences): List<ChatConversation> {
     val raw = preferences.getString("chat_conversations", null)
     if (raw.isNullOrBlank()) {
         val legacy = preferences.getString("chat_messages", null) ?: return emptyList()
@@ -217,7 +226,7 @@ private fun decodeChatMessages(raw: String): List<ChatMessage> {
     }.getOrDefault(emptyList())
 }
 
-private fun saveChatConversations(
+internal fun saveChatConversations(
     preferences: android.content.SharedPreferences,
     conversations: List<ChatConversation>
 ) {
@@ -262,6 +271,7 @@ fun AIDevTeamApp() {
     var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var appUpdateStatus by remember { mutableStateOf("") }
     var appUpdateBusy by remember { mutableStateOf(false) }
+    var appUpdateDownloaded by remember { mutableStateOf(false) }
 
     fun checkForAppUpdate() {
         if (appUpdateBusy) return
@@ -286,24 +296,36 @@ fun AIDevTeamApp() {
     fun installAppUpdate() {
         val available = appUpdateInfo ?: return
         if (appUpdateBusy) return
-        scope.launch {
-            appUpdateBusy = true
-            appUpdateStatus = "در حال دریافت و بررسی فایل نصب..."
-            try {
-                when (appUpdateManager.downloadAndInstall(available.sha256)) {
-                    AppUpdateInstallResult.PERMISSION_REQUIRED -> {
-                        appUpdateStatus = "اجازه نصب برای AI DevTeam باز شد. پس از فعال‌سازی، به برنامه برگرد و دوباره «دانلود و نصب» را بزن."
+        if (appUpdateDownloaded) {
+            scope.launch {
+                appUpdateBusy = true
+                try {
+                    when (appUpdateManager.downloadAndInstall(available.sha256)) {
+                        AppUpdateInstallResult.PERMISSION_REQUIRED -> {
+                            appUpdateStatus = "اجازه نصب برای AI DevTeam باز شد. پس از فعال‌سازی، دوباره «دانلود و نصب» را بزن."
+                        }
+                        AppUpdateInstallResult.INSTALLER_OPENED -> {
+                            appUpdateStatus = "فایل دریافت و اعتبارسنجی شد؛ تأیید نهایی را در پنجره نصب اندروید انجام بده."
+                        }
                     }
-                    AppUpdateInstallResult.INSTALLER_OPENED -> {
-                        appUpdateStatus = "نسخه دریافت و اعتبارسنجی شد؛ تأیید نهایی را در پنجره نصب اندروید انجام بده."
-                    }
+                } catch (error: Exception) {
+                    appUpdateStatus = error.message ?: "نصب نسخه جدید ناموفق بود."
+                } finally {
+                    appUpdateBusy = false
                 }
-            } catch (error: Exception) {
-                appUpdateStatus = error.message ?: "دریافت یا نصب نسخه جدید ناموفق بود."
-            } finally {
-                appUpdateBusy = false
             }
+            return
         }
+        val work = OneTimeWorkRequestBuilder<com.aidevteam.background.AppUpdateDownloadWorker>()
+            .setInputData(workDataOf(com.aidevteam.background.AppUpdateDownloadWorker.KEY_SHA256 to available.sha256))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "app-update-download",
+            ExistingWorkPolicy.KEEP,
+            work
+        )
+        appUpdateBusy = true
+        appUpdateStatus = "دانلود نسخه در پس‌زمینه آغاز شد؛ در صورت قطع شدن، از همان نقطه ادامه می‌یابد."
     }
 
     var activeTab by rememberSaveable { mutableStateOf(AppTab.CHAT) }
@@ -319,6 +341,96 @@ fun AIDevTeamApp() {
     }
     val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
     val chatMessages = activeConversation?.messages.orEmpty()
+    var localModelInstalled by remember { mutableStateOf(LocalModelCatalog.isInstalled(context)) }
+    var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
+    var localModelMessage by remember { mutableStateOf("") }
+    var localModelError by remember { mutableStateOf(false) }
+    var projectRunning by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow("app-update-download")
+            .collect { infos ->
+                val info = infos.lastOrNull() ?: return@collect
+                when (info.state) {
+                    androidx.work.WorkInfo.State.ENQUEUED,
+                    androidx.work.WorkInfo.State.RUNNING,
+                    androidx.work.WorkInfo.State.BLOCKED -> {
+                        appUpdateBusy = true
+                        appUpdateStatus = "در حال دریافت فایل به‌روزرسانی در پس‌زمینه…"
+                    }
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        appUpdateBusy = false
+                        appUpdateDownloaded = true
+                        appUpdateStatus = "دانلود کامل و فایل تأیید شد. برای نصب، دوباره «دانلود و نصب» را بزن."
+                    }
+                    androidx.work.WorkInfo.State.FAILED -> {
+                        appUpdateBusy = false
+                        appUpdateStatus = info.outputData.getString(com.aidevteam.background.AppUpdateDownloadWorker.KEY_ERROR)
+                            ?: "دانلود متوقف شد؛ با تلاش دوباره از فایل ناقص ادامه می‌یابد."
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> {
+                        appUpdateBusy = false
+                        appUpdateStatus = "دانلود متوقف شد؛ فایل دریافت‌شده حفظ شده است."
+                    }
+                    else -> Unit
+                }
+            }
+    }
+    LaunchedEffect(Unit) {
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow("local-model-download")
+            .collect { infos ->
+                val info = infos.lastOrNull() ?: return@collect
+                localModelDownloading = info.state == androidx.work.WorkInfo.State.ENQUEUED ||
+                    info.state == androidx.work.WorkInfo.State.RUNNING || info.state == androidx.work.WorkInfo.State.BLOCKED
+                val downloaded = info.progress.getLong(com.aidevteam.background.LocalModelDownloadWorker.KEY_DOWNLOADED, 0L)
+                val total = info.progress.getLong(com.aidevteam.background.LocalModelDownloadWorker.KEY_TOTAL, 0L)
+                val fraction = info.progress.getFloat(com.aidevteam.background.LocalModelDownloadWorker.KEY_FRACTION, 0f)
+                val speed = info.progress.getLong(com.aidevteam.background.LocalModelDownloadWorker.KEY_SPEED, 0L)
+                if (total > 0L) {
+                    localModelProgress = ModelDownloadProgress(downloaded, total, fraction, speed)
+                    localModelMessage = "دریافت ${LocalModelCatalog.formatBytes(downloaded)} از ${LocalModelCatalog.formatBytes(total)}"
+                }
+                when (info.state) {
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        localModelInstalled = LocalModelCatalog.isInstalled(context)
+                        localModelMessage = "مدل دریافت و بررسی شد؛ SHA-256: ${info.outputData.getString(com.aidevteam.background.LocalModelDownloadWorker.KEY_SHA256)?.take(16).orEmpty()}…"
+                        localModelError = false
+                        localModelProgress = null
+                    }
+                    androidx.work.WorkInfo.State.FAILED -> {
+                        localModelMessage = info.outputData.getString(com.aidevteam.background.LocalModelDownloadWorker.KEY_ERROR)
+                            ?: "دانلود مدل ناموفق بود؛ فایل ناقص برای ادامه نگه داشته شد."
+                        localModelError = true
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> {
+                        localModelMessage = "دانلود متوقف شد؛ با شروع دوباره از همان نقطه ادامه می‌یابد."
+                        localModelError = false
+                    }
+                    else -> Unit
+                }
+            }
+    }
+    LaunchedEffect(activeConversationId) {
+        val conversationId = activeConversationId ?: return@LaunchedEffect
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow("chat-$conversationId")
+            .collect { infos ->
+                val state = infos.lastOrNull()?.state
+                projectRunning = state == androidx.work.WorkInfo.State.ENQUEUED ||
+                    state == androidx.work.WorkInfo.State.RUNNING ||
+                    state == androidx.work.WorkInfo.State.BLOCKED
+                if (state == androidx.work.WorkInfo.State.SUCCEEDED ||
+                    state == androidx.work.WorkInfo.State.FAILED ||
+                    state == androidx.work.WorkInfo.State.CANCELLED
+                ) {
+                    val latest = loadChatConversations(preferences)
+                    conversations.clear()
+                    conversations.addAll(latest)
+                }
+            }
+    }
     var token by remember { mutableStateOf(tokenStore.read()) }
     var openRouterToken by remember { mutableStateOf(openRouterTokenStore.read()) }
     var openRouterKeyDraft by rememberSaveable { mutableStateOf("") }
@@ -349,17 +461,11 @@ fun AIDevTeamApp() {
     var manualModelId by rememberSaveable { mutableStateOf("") }
     var modelsLoading by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf("") }
-    var localModelInstalled by remember { mutableStateOf(LocalModelCatalog.isInstalled(context)) }
-    var localModelDownloading by remember { mutableStateOf(false) }
     var localDownloadJob by remember { mutableStateOf<Job?>(null) }
-    var localModelProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
-    var localModelMessage by remember { mutableStateOf("") }
-    var localModelError by remember { mutableStateOf(false) }
     var parallelism by remember { mutableStateOf(preferences.getInt("parallelism", 5).toFloat()) }
     var prompts by remember { mutableStateOf(promptStore.loadAll()) }
     var editingRole by remember { mutableStateOf<AgentRole?>(null) }
     var editedPrompt by remember { mutableStateOf("") }
-    var projectRunning by remember { mutableStateOf(false) }
     val progress = remember { mutableStateMapOf<String, AgentProgress>() }
     var workspaceBuildRunning by remember { mutableStateOf(false) }
     var workspaceBuildMessage by remember { mutableStateOf("") }
@@ -765,7 +871,6 @@ fun AIDevTeamApp() {
         addChatMessage(fromUser = true, content = request, targetConversationId = requestConversationId)
         chatDraft = ""
 
-        val activeToken = token.orEmpty()
         val orderedModelPool = selectedModels.sortedWith(
             compareBy<String> { it == LocalModelCatalog.MODEL_ID }.thenBy { it }
         )
@@ -793,30 +898,23 @@ fun AIDevTeamApp() {
             append("درخواست جدید کاربر:\n")
             append(request)
         }
-        scope.launch {
-            projectRunning = true
-            progress.clear()
-            try {
-                val report = AgentOrchestrator(client, localRuntime).runProject(
-                    request = orchestratorRequest,
-                    token = activeToken,
-                    modelPool = orderedModelPool,
-                    parallelism = parallelism.toInt(),
-                    openRouterToken = openRouterToken.orEmpty(),
-                    promptOverrides = prompts,
-                    onProgress = { update -> progress[update.role.id] = update }
+        val work = OneTimeWorkRequestBuilder<AgentChatWorker>()
+            .setInputData(
+                workDataOf(
+                    AgentChatWorker.KEY_CONVERSATION_ID to requestConversationId,
+                    AgentChatWorker.KEY_REQUEST to orchestratorRequest,
+                    AgentChatWorker.KEY_MODEL_POOL to orderedModelPool.toTypedArray(),
+                    AgentChatWorker.KEY_PARALLELISM to parallelism.toInt()
                 )
-                addChatMessage(fromUser = false, content = report.finalReport, targetConversationId = requestConversationId)
-            } catch (error: Exception) {
-                addChatMessage(
-                    fromUser = false,
-                    content = "متأسفم، انجام این درخواست با مشکل روبه‌رو شد. ${error.message ?: "لطفاً دوباره تلاش کن."}",
-                    targetConversationId = requestConversationId
-                )
-            } finally {
-                projectRunning = false
-            }
-        }
+            )
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "chat-$requestConversationId",
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            work
+        )
+        projectRunning = true
+        progress.clear()
     }
 
     fun startWorkspaceBuild(project: WorkspaceProject, request: String) {
@@ -958,38 +1056,21 @@ fun AIDevTeamApp() {
 
     fun downloadLocalModel() {
         if (localModelDownloading) return
-        localDownloadJob = scope.launch {
-            localModelDownloading = true
-            localModelProgress = null
-            localModelMessage = "در حال آماده‌سازی فضای ذخیره‌سازی..."
-            localModelError = false
-            try {
-                val result = localDownloader.download { progress ->
-                    scope.launch(Dispatchers.Main.immediate) {
-                        localModelProgress = progress
-                        localModelMessage = "دریافت ${LocalModelCatalog.formatBytes(progress.downloadedBytes)} از ${LocalModelCatalog.formatBytes(progress.totalBytes)}"
-                    }
-                }
-                localModelInstalled = true
-                localModelMessage = "مدل نصب شد؛ SHA-256: ${result.sha256.take(16)}…"
-                localModelError = false
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                localModelMessage = "دانلود مدل لغو شد؛ فایل ناقص پاک شد."
-                localModelError = false
-                throw cancelled
-            } catch (error: Exception) {
-                localModelMessage = error.message ?: "دانلود مدل آفلاین ناموفق بود."
-                localModelError = true
-            } finally {
-                localModelDownloading = false
-                localDownloadJob = null
-            }
-        }
+        val work = OneTimeWorkRequestBuilder<com.aidevteam.background.LocalModelDownloadWorker>().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "local-model-download",
+            ExistingWorkPolicy.KEEP,
+            work
+        )
+        localModelDownloading = true
+        localModelMessage = "دانلود در پس‌زمینه آغاز شد؛ در صورت قطع شدن، ادامه از بخش دریافت‌شده انجام می‌شود."
+        localModelError = false
     }
 
     fun cancelLocalModelDownload() {
-        localDownloadJob?.cancel()
-        localModelMessage = "در حال لغو دانلود و پاک‌سازی فایل موقت..."
+        WorkManager.getInstance(context).cancelUniqueWork("local-model-download")
+        localModelDownloading = false
+        localModelMessage = "دانلود متوقف شد؛ فایل دریافت‌شده نگه داشته شده و با شروع دوباره ادامه می‌یابد."
         localModelError = false
     }
 
@@ -1407,6 +1488,8 @@ private fun ChatScreen(
                                 lineHeight = 22.sp
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !isThinking) onSend() }),
                             minLines = 1,
                             maxLines = 5,
                             decorationBox = { innerTextField ->
