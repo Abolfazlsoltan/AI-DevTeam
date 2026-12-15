@@ -144,7 +144,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import androidx.work.getWorkInfosForUniqueWorkFlow
 import com.aidevteam.background.AgentChatWorker
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Job
@@ -342,6 +341,12 @@ fun AIDevTeamApp() {
     }
     val activeConversation = conversations.firstOrNull { it.id == activeConversationId }
     val chatMessages = activeConversation?.messages.orEmpty()
+    var localModelInstalled by remember { mutableStateOf(LocalModelCatalog.isInstalled(context)) }
+    var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
+    var localModelMessage by remember { mutableStateOf("") }
+    var localModelError by remember { mutableStateOf(false) }
+    var projectRunning by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         WorkManager.getInstance(context)
             .getWorkInfosForUniqueWorkFlow("app-update-download")
@@ -456,17 +461,11 @@ fun AIDevTeamApp() {
     var manualModelId by rememberSaveable { mutableStateOf("") }
     var modelsLoading by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf("") }
-    var localModelInstalled by remember { mutableStateOf(LocalModelCatalog.isInstalled(context)) }
-    var localModelDownloading by remember { mutableStateOf(false) }
     var localDownloadJob by remember { mutableStateOf<Job?>(null) }
-    var localModelProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
-    var localModelMessage by remember { mutableStateOf("") }
-    var localModelError by remember { mutableStateOf(false) }
     var parallelism by remember { mutableStateOf(preferences.getInt("parallelism", 5).toFloat()) }
     var prompts by remember { mutableStateOf(promptStore.loadAll()) }
     var editingRole by remember { mutableStateOf<AgentRole?>(null) }
     var editedPrompt by remember { mutableStateOf("") }
-    var projectRunning by remember { mutableStateOf(false) }
     val progress = remember { mutableStateMapOf<String, AgentProgress>() }
     var workspaceBuildRunning by remember { mutableStateOf(false) }
     var workspaceBuildMessage by remember { mutableStateOf("") }
