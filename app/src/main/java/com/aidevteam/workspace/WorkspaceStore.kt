@@ -92,6 +92,18 @@ class WorkspaceStore(context: Context) {
         }.sortedByDescending { it.savedAt }
     }
 
+    fun deletedPaths(projectId: String): List<String> = read { root ->
+        val current = filesFor(root, projectId)
+        val revisions = root.optJSONArray(REVISIONS) ?: JSONArray()
+        val projectRevisions = buildList {
+            for (index in 0 until revisions.length()) {
+                val revision = revisions.optJSONObject(index)?.decodeRevision() ?: continue
+                if (revision.projectId == projectId) add(revision)
+            }
+        }
+        WorkspacePolicy.findDeletedPaths(projectRevisions, current)
+    }
+
     fun restoreRevision(projectId: String, revision: FileRevision): WorkspaceFile {
         require(revision.projectId == projectId)
         return saveFile(projectId, revision.path, revision.content)
