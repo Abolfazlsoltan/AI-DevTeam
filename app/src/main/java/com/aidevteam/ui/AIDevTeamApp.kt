@@ -921,48 +921,9 @@ fun AIDevTeamApp() {
         }
         val apiKey = openRouterToken.orEmpty()
         if (apiKey.isBlank()) {
-            scope.launch {
-                workspaceBuildRunning = true
-                workspaceBuildMessage = "کلید مدل نیست؛ پیشنهاد محلی بدون اتصال ابری ساخته می‌شود..."
-                workspaceBuildError = false
-                workspacePendingBatch = null
-                try {
-                    val proposal = LocalScaffold.propose(request)
-                    val existing = workspaceStore.listFiles(project.id).map { it.path }.toSet()
-                    val changes = proposal.changes.map { change ->
-                        if (change.path in existing && change.operation == FileOperation.CREATE) {
-                            change.copy(operation = FileOperation.UPDATE)
-                        } else {
-                            change
-                        }
-                    }
-                    val batch = workspaceStore.createChangeBatch(
-                        projectId = project.id,
-                        title = proposal.title,
-                        summary = proposal.summary,
-                        proposedChanges = changes
-                    )
-                    workspacePendingBatch = workspaceStore.pendingBatches(project.id).firstOrNull()
-                    if (batch.status == ChangeBatchStatus.BLOCKED) {
-                        workspaceBuildMessage = "بسته محلی به دلیل مسیر محرمانه مسدود شد."
-                        workspaceBuildError = true
-                    } else if (WorkspacePolicy.requiresApproval(batch.changes)) {
-                        workspaceBuildMessage = "پیشنهاد محلی آماده تأیید است."
-                        workspaceBuildError = false
-                    } else {
-                        workspaceStore.applyBatch(batch.id, approved = false)
-                        workspacePendingBatch = workspaceStore.pendingBatches(project.id).firstOrNull()
-                        workspaceReloadKey++
-                        workspaceBuildMessage = "${batch.changes.size} فایل محلی اعمال شد. این کار build را اجرا نکرده است."
-                        workspaceBuildError = false
-                    }
-                } catch (error: Exception) {
-                    workspaceBuildMessage = error.message ?: "ساخت محلی ناموفق بود."
-                    workspaceBuildError = true
-                } finally {
-                    workspaceBuildRunning = false
-                }
-            }
+            workspaceBuildMessage = "برای ساخت واقعی تغییرات، ابتدا کلید OpenRouter را در تنظیمات ثبت کن."
+            workspaceBuildError = true
+            activeTab = AppTab.SETTINGS
             return
         }
         val modelId = selectedModels.sorted().firstOrNull {
@@ -1216,13 +1177,8 @@ fun AIDevTeamApp() {
                 )
                 AppTab.WORKSPACE -> WorkspaceScreen(
                     store = workspaceStore,
-                    canBuild = selectedModels.any { id ->
-                        when {
-                            ModelRoutingPolicy.isLocalModel(id) -> localModelInstalled
-                            ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
-                            else -> !token.isNullOrBlank()
-                        }
-                    },
+                    canBuild = !openRouterToken.isNullOrBlank() &&
+                        selectedModels.any { id -> ModelRoutingPolicy.openRouterModelId(id) != null },
                     isBuilding = workspaceBuildRunning,
                     buildMessage = workspaceBuildMessage,
                     buildError = workspaceBuildError,
