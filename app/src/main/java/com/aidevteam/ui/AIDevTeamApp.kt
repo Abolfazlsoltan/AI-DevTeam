@@ -1506,7 +1506,7 @@ private fun ChatScreen(
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, lineHeight = 22.sp),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !isThinking) onSend() }),
+                            keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !isThinking && isConfigured) onSend() }),
                             minLines = 1,
                             maxLines = 5,
                             decorationBox = { innerTextField ->
@@ -1520,7 +1520,7 @@ private fun ChatScreen(
                         )
                         IconButton(
                             onClick = onSend,
-                            enabled = draft.isNotBlank() && !isThinking,
+                            enabled = draft.isNotBlank() && !isThinking && isConfigured,
                             modifier = Modifier.size(43.dp).clip(CircleShape)
                                 .background(if (draft.isNotBlank() && !isThinking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                         ) {
@@ -1529,10 +1529,14 @@ private fun ChatScreen(
                     }
                 }
                 Text(
-                    "پاسخ‌ها را پیش از استفاده بررسی کن؛ تغییر فایل‌ها در فضای کاری جداگانه بازبینی و تأیید می‌شوند.",
+                    if (isConfigured) {
+                        "پاسخ‌ها را پیش از استفاده بررسی کن؛ تغییر فایل‌ها در فضای کاری جداگانه بازبینی و تأیید می‌شوند."
+                    } else {
+                        "برای ارسال پیام، کلید OpenRouter را در تنظیمات ثبت کن و یک مدل رایگان انتخاب کن."
+                    },
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp),
                     fontSize = 9.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isConfigured) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary
                 )
             }
         }
