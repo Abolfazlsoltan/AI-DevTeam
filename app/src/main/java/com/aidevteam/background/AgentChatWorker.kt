@@ -15,17 +15,11 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.aidevteam.MainActivity
-import com.aidevteam.data.AgentPromptStore
-import com.aidevteam.data.HuggingFaceClient
 import com.aidevteam.data.SecureOpenRouterTokenStore
-import com.aidevteam.data.SecureTokenStore
-import com.aidevteam.domain.AgentOrchestrator
-import com.aidevteam.offline.LocalModelRuntimeHolder
 import com.aidevteam.ui.ChatMessage
 import com.aidevteam.ui.loadChatConversations
 import com.aidevteam.ui.saveChatConversations
 import kotlinx.coroutines.CancellationException
-import org.json.JSONObject
 
 class AgentChatWorker(
     appContext: Context,
@@ -153,7 +147,6 @@ class AgentChatWorker(
         const val KEY_CONVERSATION_ID = "conversation_id"
         const val KEY_REQUEST = "request"
         const val KEY_MODEL_POOL = "model_pool"
-        const val KEY_PARALLELISM = "parallelism"
         const val CHANNEL_ID = "ai_devteam_background"
         private const val NOTIFICATION_ID = 4101
     }
