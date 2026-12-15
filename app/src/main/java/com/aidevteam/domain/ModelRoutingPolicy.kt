@@ -14,7 +14,8 @@ object ModelRoutingPolicy {
 
     fun openRouterModelId(modelId: String): String? {
         if (!isOpenRouterModel(modelId)) return null
-        return modelId.removePrefix(OPENROUTER_PREFIX).takeIf(::isFreeOpenRouterModel)
+        val candidate = modelId.removePrefix(OPENROUTER_PREFIX)
+        return candidate.takeIf { isFreeOpenRouterModel(it) }
     }
 
     /**
