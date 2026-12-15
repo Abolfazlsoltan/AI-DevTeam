@@ -13,6 +13,10 @@ AI DevTeam یک اپلیکیشن بومی Android است که درخواست پ�
 - امکان اتصال با Personal Access Token به‌عنوان روش جایگزین.
 - رمزگذاری توکن با AES-GCM و نگهداری کلید در Android Keystore.
 - دریافت مدل‌های chat قابل ارائه از Hugging Face Inference Providers.
+- اتصال مستقیم OpenRouter با API Key شخصی و ذخیره رمزگذاری‌شده در Android Keystore.
+- نمایش فقط مدل‌های OpenRouter با شناسه `:free` و مدل مسیریاب خودکار `openrouter/free`؛ مدل‌های پولی وارد فهرست این اتصال نمی‌شوند.
+- درگاه مشترک مدل با fallback بین Hugging Face، OpenRouter و مدل محلی؛ خطاهای احراز هویت، سهمیه، محدودیت نرخ و اختلال سرویس تفکیک می‌شوند.
+- محدودسازی درخواست هم‌زمان OpenRouter و وقفه کوتاه برای ارائه‌دهنده‌ای که خطای موقت داده است.
 - انتخاب حداکثر 10 مدل و تنظیم هم‌زمانی بین 1 تا 10 درخواست.
 - مدیر پروژه با پرامپت مستقل که نقش‌های لازم را برای هر درخواست انتخاب می‌کند.
 - پروفایل پرامپت سیستمی مستقل و قابل ویرایش برای هر متخصص.
@@ -30,6 +34,9 @@ AI DevTeam یک اپلیکیشن بومی Android است که درخواست پ�
 - OkHttp و Kotlin Coroutines
 - Hugging Face OAuth Device Authorization
 - Hugging Face Inference Providers OpenAI-compatible Chat Completions API
+- OpenRouter OpenAI-compatible Chat Completions API (free variants only)
+- Android Keystore + AES/GCM for provider credentials
+- On-device provider gateway with fallback and temporary cooldown
 
 ## اتصال Hugging Face
 
@@ -45,11 +52,20 @@ AI DevTeam یک اپلیکیشن بومی Android است که درخواست پ�
 
 یک توکن با حداقل مجوز لازم برای Inference Providers بسازید و در بخش اتصال دستی وارد کنید. توکن در ورودی برنامه ماسک می‌شود و به صورت متن ساده ذخیره نمی‌شود.
 
+## اتصال OpenRouter
+
+1. در [صفحه کلیدهای OpenRouter](https://openrouter.ai/keys) یک API Key شخصی بسازید.
+2. در AI DevTeam وارد «افزونه‌ها و تنظیمات» شوید.
+3. کلید را در کارت OpenRouter وارد و ذخیره کنید؛ کلید فقط روی دستگاه و با AES/GCM و Android Keystore نگهداری می‌شود.
+4. از «کتابخانه مدل‌ها» مدل‌های رایگان را انتخاب کنید. گزینه «انتخاب خودکار مدل رایگان» نیز وجود دارد.
+
+برنامه شناسه‌های دارای پسوند `:free` و مسیریاب `openrouter/free` را می‌پذیرد. از آنجا که برخی مدل‌های با قیمت صفر ممکن است همچنان حساب دارای اعتبار بخواهند، سایر شناسه‌ها در این اتصال نمایش داده نمی‌شوند. سهمیه مدل‌های رایگان محدود و فهرست مدل‌ها متغیر است؛ رایگان یا در دسترس بودن دائمی تضمین نمی‌شود. سقف‌های فعلی و شرایط استفاده را در [صفحه رسمی مدل‌های رایگان](https://openrouter.ai/collections/free-models) ببینید.
+
 ## مدل‌ها و هزینه اجرا
 
-فهرست مدل‌ها از `https://router.huggingface.co/v1/models` دریافت می‌شود و درخواست‌های چت به `https://router.huggingface.co/v1/chat/completions` ارسال می‌شوند.
+فهرست مدل‌های Hugging Face از `https://router.huggingface.co/v1/models` دریافت می‌شود و درخواست‌ها به `https://router.huggingface.co/v1/chat/completions` ارسال می‌شوند. OpenRouter از `https://openrouter.ai/api/v1/models` و `/chat/completions` استفاده می‌کند.
 
-قابل دانلود بودن وزن یک مدل یا رایگان بودن کد آن لزوماً به معنی رایگان بودن اجرای آنلاین نیست. هزینه، اعتبار ماهانه و محدودیت نرخ به حساب Hugging Face و ارائه‌دهنده مدل وابسته است. قبل از انتخاب مدل‌های متعدد، شرایط قیمت‌گذاری حساب را بررسی کنید.
+قابل دانلود بودن وزن یک مدل یا رایگان بودن کد آن لزوماً به معنی رایگان بودن اجرای آنلاین نیست. هزینه، اعتبار و محدودیت نرخ به حساب و ارائه‌دهنده وابسته است. OpenRouter برای مدل‌های free محدودیت روزانه و دقیقه‌ای دارد و این محدودیت می‌تواند در آینده عوض شود. AI DevTeam مسیر خرید اعتبار و fallback پولی را فعال نمی‌کند؛ اگر سرویس رایگان در دسترس نباشد، فقط سرویس‌های دیگری که خودت متصل کرده‌ای یا مدل محلی استفاده می‌شوند.
 
 ## اجرای پروژه
 
@@ -74,6 +90,8 @@ app/build/outputs/apk/debug/app-debug.apk
 ```
 
 GitHub Actions با هر push به شاخه main تست‌ها و APK آزمایشی را می‌سازد. پس از تنظیم secret امضای دائمی، همان workflow نسخه Release امضاشده را نیز در GitHub Releases منتشر می‌کند. جزئیات راه‌اندازی یک‌باره و چرخه به‌روزرسانی در [راهنمای انتشار اندروید](docs/ANDROID_RELEASES.md) آمده است.
+
+برای جزئیات الگوهای استخراج‌شده از پروژه‌های متن‌باز و تصمیم‌های پیاده‌سازی، [گزارش بررسی معماری](docs/OPEN_SOURCE_RESEARCH.md) را ببینید.
 
 ## معماری همکاری عامل‌ها
 
@@ -143,8 +161,8 @@ GitHub Actions با هر push به شاخه main تست‌ها و APK آزمای
 
 ## امنیت
 
-- هیچ Hugging Face token، GitHub token یا OAuth client secret نباید در سورس کد commit شود.
-- توکن Hugging Face، توکن GitHub و پایگاه فایل‌های پروژه در فضای خصوصی برنامه با کلیدهای جداگانه AES/GCM در Android Keystore رمزگذاری می‌شوند.
+- هیچ Hugging Face token، OpenRouter API key، GitHub token یا OAuth client secret نباید در سورس کد commit شود.
+- توکن Hugging Face، کلید OpenRouter، توکن GitHub و پایگاه فایل‌های پروژه در فضای خصوصی برنامه با کلیدهای جداگانه AES/GCM در Android Keystore رمزگذاری می‌شوند.
 - فایل‌های حساس می‌توانند در فضای محلی بمانند اما محتوای آن‌ها به مدل ارسال یا در ZIP/GitHub منتشر نمی‌شود.
 - تغییرات مهم، حذف فایل‌ها و فایل‌های تنظیمات حساس نیازمند تأیید یا مسدودسازی هستند.
 - Pull Request به‌صورت خودکار merge نمی‌شود؛ تصمیم نهایی انتشار با کاربر است.
