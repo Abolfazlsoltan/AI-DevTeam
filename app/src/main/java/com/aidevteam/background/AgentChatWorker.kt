@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.content.pm.ServiceInfo
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -65,7 +66,7 @@ class AgentChatWorker(
                 }
             )
             appendAssistantMessage(preferences, conversationId, report.finalReport)
-            setForeground(foregroundInfo("پاسخ آماده شد."))
+            notifyReplyReady()
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -97,6 +98,25 @@ class AgentChatWorker(
             )).takeLast(120)
         )
         saveChatConversations(preferences, conversations)
+    }
+
+    private fun notifyReplyReady() {
+        val openApp = PendingIntent.getActivity(
+            applicationContext,
+            4,
+            android.content.Intent(applicationContext, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("AI DevTeam")
+            .setContentText("پاسخ آماده است؛ برای مشاهده به گفت‌وگو برگرد.")
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        NotificationManagerCompat.from(applicationContext).notify(4104, notification)
     }
 
     private fun createNotificationChannel() {
