@@ -1677,15 +1677,9 @@ private fun ModelsScreen(
     onDownloadLocalModel: () -> Unit,
     onCancelLocalModelDownload: () -> Unit,
     onDeleteLocalModel: () -> Unit,
-    onReleaseLocalModel: () -> Unit,
-    onToggleLocalModel: () -> Unit
+    onReleaseLocalModel: () -> Unit
 ) {
-    val availableModels = buildList {
-        addAll(models)
-        if (localModelInstalled) {
-            add(HuggingFaceModel(id = LocalModelCatalog.MODEL_ID, provider = "محلی · LiteRT-LM"))
-        }
-    }
+    val availableModels = models.filter { ModelRoutingPolicy.openRouterModelId(it.id) != null }
     val filtered = availableModels.filter { it.id.contains(query.trim(), ignoreCase = true) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1706,7 +1700,7 @@ private fun ModelsScreen(
         item {
             Card(shape = RoundedCornerShape(17.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                 Text(
-                    "تا ۱۰ مدل را به تیم اضافه کن. متخصصان به‌صورت موازی درخواست می‌فرستند و مدل‌ها به ترتیب بین نقش‌ها تخصیص می‌یابند.",
+                    "برای چت و ساخت پروژه، فقط یک مدل رایگان OpenRouter فعال است. با انتخاب مدل دیگر، انتخاب قبلی جایگزین می‌شود؛ اجرای چندمدلی در مسیر اصلی استفاده نمی‌شود.",
                     modifier = Modifier.padding(14.dp),
                     fontSize = 12.sp,
                     lineHeight = 20.sp,
@@ -1738,10 +1732,10 @@ private fun ModelsScreen(
                             Text("Qwen3 0.6B · LiteRT-LM · INT4", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (localModelInstalled) {
-                            FilterChip(
-                                selected = LocalModelCatalog.MODEL_ID in selectedModels,
-                                onClick = onToggleLocalModel,
-                                label = { Text(if (LocalModelCatalog.MODEL_ID in selectedModels) "فعال" else "افزودن") }
+                            Text(
+                                "نصب‌شده · مستقل از چت آنلاین",
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.secondary
                             )
                         }
                     }
@@ -1789,7 +1783,13 @@ private fun ModelsScreen(
             }
         }
         item {
-            Text("مدل‌های انتخاب‌شده: ${selectedModels.size} از ۱۰", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "مدل رایگان فعال: " + (selectedModels.firstOrNull { ModelRoutingPolicy.openRouterModelId(it) != null }
+                    ?.removePrefix(OpenRouterClient.MODEL_ID_PREFIX) ?: "انتخاب نشده"),
+                color = MaterialTheme.colorScheme.secondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         if (loading) {
             item { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("در حال دریافت فهرست مدل‌ها...") } }
@@ -1811,7 +1811,7 @@ private fun ModelsScreen(
                     Text(model.id.removePrefix(OpenRouterClient.MODEL_ID_PREFIX), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(model.provider ?: "Inference Provider · چت", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                FilterChip(selected = selected, onClick = { onToggle(model) }, label = { Text(if (selected) "عضو تیم" else "افزودن") })
+                FilterChip(selected = selected, onClick = { onToggle(model) }, label = { Text(if (selected) "فعال" else "انتخاب") })
             }
         }
         item {
@@ -1822,7 +1822,7 @@ private fun ModelsScreen(
                 onValueChange = onManualModelChange,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("مثلاً organization/model-name") }
+                label = { Text("شناسه مدل رایگان OpenRouter") }
             )
             Button(onClick = onAddManualModel, enabled = manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
         }
