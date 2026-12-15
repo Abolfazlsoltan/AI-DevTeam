@@ -92,6 +92,7 @@ class WorkspaceValidator {
                     file.path
                 )
             }
+            items += syntaxChecks(file)
         }
 
         val sensitive = files.filter { WorkspacePolicy.isSensitivePath(it.path) }
@@ -146,6 +147,67 @@ class WorkspaceValidator {
             totalBytes = totalBytes,
             items = items
         )
+    }
+
+    private fun syntaxChecks(file: WorkspaceFile): List<ValidationItem> {
+        val items = mutableListOf<ValidationItem>()
+        val lower = file.path.lowercase()
+        if (lower.endsWith(".json")) {
+            try {
+                JSONObject(file.content)
+            } catch (_: Exception) {
+                try {
+                    org.json.JSONArray(file.content)
+                } catch (error: Exception) {
+                    items += ValidationItem(
+                        ValidationSeverity.ERROR,
+                        "JSON نامعتبر",
+                        error.message ?: "ساختار JSON قابل‌خواندن نیست.",
+                        file.path
+                    )
+                }
+            }
+        }
+        val braced = lower.endsWith(".kt") || lower.endsWith(".kts") ||
+            lower.endsWith(".java") || lower.endsWith(".js") || lower.endsWith(".ts") ||
+            lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".py")
+        if (braced) {
+            val balance = braceBalance(file.content)
+            if (balance != 0) {
+                items += ValidationItem(
+                    ValidationSeverity.WARNING,
+                    "پرانتز یا آکولاد نامتوازن",
+                    "شمارش ساده آکولادها برابر صفر نشد (اختلاف: $balance). این جایگزین کامپایلر نیست.",
+                    file.path
+                )
+            }
+        }
+        return items
+    }
+
+    private fun braceBalance(content: String): Int {
+        var depth = 0
+        var inString = false
+        var escape = false
+        var i = 0
+        while (i < content.length) {
+            val ch = content[i]
+            if (inString) {
+                when {
+                    escape -> escape = false
+                    ch == '\\' -> escape = true
+                    ch == '"' -> inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth += 1
+                    '}' -> depth -= 1
+                }
+            }
+            i += 1
+        }
+        return depth
     }
 
     private fun detectProjectType(paths: Set<String>): String = when {
