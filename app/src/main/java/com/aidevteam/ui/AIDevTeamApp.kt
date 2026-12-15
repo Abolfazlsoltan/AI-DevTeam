@@ -585,20 +585,21 @@ fun AIDevTeamApp() {
         }
 
         models = combined.distinctBy { it.id }
-        val hasConfiguredSelectedModel = selectedModels.any { id ->
-            when {
-                ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
-                ModelRoutingPolicy.isOpenRouterModel(id) -> !routerToken.isNullOrBlank()
-                else -> !hfToken.isNullOrBlank()
-            }
+            .filter { ModelRoutingPolicy.openRouterModelId(it.id) != null }
+        val selectedOpenRouterModels = selectedModels
+            .filter { ModelRoutingPolicy.openRouterModelId(it) != null }
+            .sorted()
+        val nonOpenRouterSelections = selectedModels
+            .filter { ModelRoutingPolicy.openRouterModelId(it) == null }
+            .toSet()
+        val normalizedOpenRouterSelection = when {
+            selectedOpenRouterModels.isNotEmpty() -> setOf(selectedOpenRouterModels.first())
+            !routerToken.isNullOrBlank() -> setOf(OpenRouterClient.AUTO_FREE_MODEL_ID)
+            else -> emptySet()
         }
-        if (!hasConfiguredSelectedModel && !routerToken.isNullOrBlank() &&
-            selectedModels.size < 10 && OpenRouterClient.AUTO_FREE_MODEL_ID !in selectedModels
-        ) {
-            selectedModels = selectedModels + OpenRouterClient.AUTO_FREE_MODEL_ID
-            preferences.edit().putStringSet("selected_models", selectedModels).apply()
-        } else if (selectedModels.isEmpty() && models.isNotEmpty()) {
-            selectedModels = setOf(models.first().id)
+        val normalizedSelection = nonOpenRouterSelections + normalizedOpenRouterSelection
+        if (normalizedSelection != selectedModels) {
+            selectedModels = normalizedSelection
             preferences.edit().putStringSet("selected_models", selectedModels).apply()
         }
 
@@ -677,26 +678,22 @@ fun AIDevTeamApp() {
         scope.launch {
             modelsLoading = true
             modelError = ""
-            val combined = mutableListOf<HuggingFaceModel>()
             val errors = mutableListOf<String>()
-            val hfToken = token
-            if (!hfToken.isNullOrBlank()) {
-                try {
-                    combined += client.listChatModels(hfToken)
-                } catch (error: Exception) {
-                    errors += "Hugging Face: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
-                }
-            }
             val routerToken = openRouterToken
-            if (!routerToken.isNullOrBlank()) {
+            if (routerToken.isNullOrBlank()) {
+                modelError = "برای دریافت و انتخاب مدل، ابتدا کلید OpenRouter را در تنظیمات ثبت کن."
+                models = emptyList()
+            } else {
                 try {
-                    combined += openRouterClient.listFreeModels(routerToken)
+                    models = openRouterClient.listFreeModels(routerToken)
+                        .distinctBy { it.id }
+                        .filter { ModelRoutingPolicy.openRouterModelId(it.id) != null }
                 } catch (error: Exception) {
-                    errors += "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                    models = emptyList()
+                    errors += "OpenRouter: ${error.message ?: "دریافت مدل‌های رایگان ناموفق بود."}"
                 }
+                modelError = errors.joinToString("\n")
             }
-            models = combined.distinctBy { it.id }
-            modelError = errors.joinToString("\n")
             modelsLoading = false
         }
     }
@@ -921,48 +918,9 @@ fun AIDevTeamApp() {
         }
         val apiKey = openRouterToken.orEmpty()
         if (apiKey.isBlank()) {
-            scope.launch {
-                workspaceBuildRunning = true
-                workspaceBuildMessage = "کلید مدل نیست؛ پیشنهاد محلی بدون اتصال ابری ساخته می‌شود..."
-                workspaceBuildError = false
-                workspacePendingBatch = null
-                try {
-                    val proposal = LocalScaffold.propose(request)
-                    val existing = workspaceStore.listFiles(project.id).map { it.path }.toSet()
-                    val changes = proposal.changes.map { change ->
-                        if (change.path in existing && change.operation == FileOperation.CREATE) {
-                            change.copy(operation = FileOperation.UPDATE)
-                        } else {
-                            change
-                        }
-                    }
-                    val batch = workspaceStore.createChangeBatch(
-                        projectId = project.id,
-                        title = proposal.title,
-                        summary = proposal.summary,
-                        proposedChanges = changes
-                    )
-                    workspacePendingBatch = workspaceStore.pendingBatches(project.id).firstOrNull()
-                    if (batch.status == ChangeBatchStatus.BLOCKED) {
-                        workspaceBuildMessage = "بسته محلی به دلیل مسیر محرمانه مسدود شد."
-                        workspaceBuildError = true
-                    } else if (WorkspacePolicy.requiresApproval(batch.changes)) {
-                        workspaceBuildMessage = "پیشنهاد محلی آماده تأیید است."
-                        workspaceBuildError = false
-                    } else {
-                        workspaceStore.applyBatch(batch.id, approved = false)
-                        workspacePendingBatch = workspaceStore.pendingBatches(project.id).firstOrNull()
-                        workspaceReloadKey++
-                        workspaceBuildMessage = "${batch.changes.size} فایل محلی اعمال شد. این کار build را اجرا نکرده است."
-                        workspaceBuildError = false
-                    }
-                } catch (error: Exception) {
-                    workspaceBuildMessage = error.message ?: "ساخت محلی ناموفق بود."
-                    workspaceBuildError = true
-                } finally {
-                    workspaceBuildRunning = false
-                }
-            }
+            workspaceBuildMessage = "برای ساخت واقعی تغییرات، ابتدا کلید OpenRouter را در تنظیمات ثبت کن."
+            workspaceBuildError = true
+            activeTab = AppTab.SETTINGS
             return
         }
         val modelId = selectedModels.sorted().firstOrNull {
@@ -1211,18 +1169,15 @@ fun AIDevTeamApp() {
                     draft = chatDraft,
                     onDraftChange = { chatDraft = it },
                     isThinking = projectRunning,
+                    isConfigured = !openRouterToken.isNullOrBlank() &&
+                        selectedModels.any { ModelRoutingPolicy.openRouterModelId(it) != null },
                     progress = progress.values.toList(),
                     onSend = { startProject(chatDraft) }
                 )
                 AppTab.WORKSPACE -> WorkspaceScreen(
                     store = workspaceStore,
-                    canBuild = selectedModels.any { id ->
-                        when {
-                            ModelRoutingPolicy.isLocalModel(id) -> localModelInstalled
-                            ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
-                            else -> !token.isNullOrBlank()
-                        }
-                    },
+                    canBuild = !openRouterToken.isNullOrBlank() &&
+                        selectedModels.any { id -> ModelRoutingPolicy.openRouterModelId(id) != null },
                     isBuilding = workspaceBuildRunning,
                     buildMessage = workspaceBuildMessage,
                     buildError = workspaceBuildError,
@@ -1268,21 +1223,25 @@ fun AIDevTeamApp() {
                     onManualModelChange = { manualModelId = it },
                     onAddManualModel = {
                         val id = manualModelId.trim()
-                        if (id.isNotBlank()) {
+                        if (ModelRoutingPolicy.openRouterModelId(id) == null) {
+                            modelError = "فقط شناسه مدل رایگان OpenRouter قابل انتخاب است."
+                        } else {
                             models = (models + HuggingFaceModel(id)).distinctBy { it.id }
-                            if (selectedModels.size < 10 || id in selectedModels) persistSelectedModels(selectedModels + id)
+                            val retained = selectedModels.filter { ModelRoutingPolicy.openRouterModelId(it) == null }.toSet()
+                            persistSelectedModels(retained + id)
                             manualModelId = ""
+                            modelError = ""
                         }
                     },
                     onToggle = { model ->
-                        val updated = if (model.id in selectedModels) selectedModels - model.id
-                        else if (selectedModels.size < 10) selectedModels + model.id else selectedModels
+                        val retained = selectedModels.filter { ModelRoutingPolicy.openRouterModelId(it) == null }.toSet()
+                        val updated = if (model.id in selectedModels) retained else retained + model.id
                         persistSelectedModels(updated)
                     },
                     loading = modelsLoading,
                     error = modelError,
                     onRefresh = ::refreshModels,
-                    isConnected = token != null || openRouterToken != null,
+                    isConnected = !openRouterToken.isNullOrBlank(),
                     localModelInstalled = localModelInstalled,
                     localModelDownloading = localModelDownloading,
                     localModelProgress = localModelProgress?.fraction ?: 0f,
@@ -1292,15 +1251,6 @@ fun AIDevTeamApp() {
                     onCancelLocalModelDownload = ::cancelLocalModelDownload,
                     onDeleteLocalModel = ::deleteLocalModel,
                     onReleaseLocalModel = ::releaseLocalModelFromRam,
-                    onToggleLocalModel = {
-                        val updated = if (LocalModelCatalog.MODEL_ID in selectedModels) {
-                            selectedModels - LocalModelCatalog.MODEL_ID
-                        } else if (selectedModels.size < 10) {
-                            selectedModels + LocalModelCatalog.MODEL_ID
-                        } else selectedModels
-                        selectedModels = updated
-                        preferences.edit().putStringSet("selected_models", updated).apply()
-                    }
                 )
                 AppTab.SETTINGS -> SettingsScreen(
                     appUpdateInfo = appUpdateInfo,
@@ -1388,6 +1338,7 @@ private fun ChatScreen(
     draft: String,
     onDraftChange: (String) -> Unit,
     isThinking: Boolean,
+    isConfigured: Boolean,
     progress: List<AgentProgress>,
     onSend: () -> Unit
 ) {
@@ -1421,7 +1372,7 @@ private fun ChatScreen(
                 Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("AI DevTeam", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (isThinking) "تیم در حال پردازش درخواست توست" else "مدیر هوشمند · آماده همکاری",
+                        if (isThinking) "دستیار در حال پردازش درخواست توست" else if (isConfigured) "دستیار تک‌مدلی · OpenRouter" else "برای شروع، OpenRouter را متصل کن",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1436,7 +1387,7 @@ private fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(if (isThinking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary))
-                        Text(if (isThinking) "در حال کار" else "آنلاین / محلی", fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                        Text(if (isThinking) "در حال پاسخ" else if (isConfigured) "آماده" else "نیازمند تنظیم", fontSize = 9.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1458,7 +1409,7 @@ private fun ChatScreen(
                 Spacer(Modifier.height(20.dp))
                 Text("از ایده تا اجرا، کنارتم.", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "درخواستت را بنویس؛ مدیر تیم آن را تحلیل می‌کند و متخصصان مناسب را برای انجامش هماهنگ می‌کند.",
+                    "درخواستت را بنویس؛ دستیار با یک مدل رایگان OpenRouter پاسخ می‌دهد و می‌تواند در فضای کاری برای تغییر فایل‌ها پیشنهاد بسازد.",
                     modifier = Modifier.padding(top = 9.dp, bottom = 22.dp),
                     fontSize = 12.sp,
                     lineHeight = 20.sp,
@@ -1513,12 +1464,12 @@ private fun ChatScreen(
                         ) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("مدیر در حال هماهنگی تیم است…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text("دستیار در حال تولید پاسخ است…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 val active = progress.filter { it.status == AgentStatus.RUNNING }.map { it.role.title }
                                 if (active.isNotEmpty()) {
                                     Text(active.joinToString("، "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 } else {
-                                    Text("در حال آماده‌سازی متخصصان", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("در حال ارتباط با مدل OpenRouter", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1555,7 +1506,7 @@ private fun ChatScreen(
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, lineHeight = 22.sp),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !isThinking) onSend() }),
+                            keyboardActions = KeyboardActions(onSend = { if (draft.isNotBlank() && !isThinking && isConfigured) onSend() }),
                             minLines = 1,
                             maxLines = 5,
                             decorationBox = { innerTextField ->
@@ -1569,7 +1520,7 @@ private fun ChatScreen(
                         )
                         IconButton(
                             onClick = onSend,
-                            enabled = draft.isNotBlank() && !isThinking,
+                            enabled = draft.isNotBlank() && !isThinking && isConfigured,
                             modifier = Modifier.size(43.dp).clip(CircleShape)
                                 .background(if (draft.isNotBlank() && !isThinking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                         ) {
@@ -1578,10 +1529,14 @@ private fun ChatScreen(
                     }
                 }
                 Text(
-                    "پاسخ‌ها ممکن است بسته به مدل انتخاب‌شده متفاوت باشند.",
+                    if (isConfigured) {
+                        "پاسخ‌ها را پیش از استفاده بررسی کن؛ تغییر فایل‌ها در فضای کاری جداگانه بازبینی و تأیید می‌شوند."
+                    } else {
+                        "برای ارسال پیام، کلید OpenRouter را در تنظیمات ثبت کن و یک مدل رایگان انتخاب کن."
+                    },
                     modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp),
                     fontSize = 9.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isConfigured) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary
                 )
             }
         }
@@ -1725,15 +1680,9 @@ private fun ModelsScreen(
     onDownloadLocalModel: () -> Unit,
     onCancelLocalModelDownload: () -> Unit,
     onDeleteLocalModel: () -> Unit,
-    onReleaseLocalModel: () -> Unit,
-    onToggleLocalModel: () -> Unit
+    onReleaseLocalModel: () -> Unit
 ) {
-    val availableModels = buildList {
-        addAll(models)
-        if (localModelInstalled) {
-            add(HuggingFaceModel(id = LocalModelCatalog.MODEL_ID, provider = "محلی · LiteRT-LM"))
-        }
-    }
+    val availableModels = models.filter { ModelRoutingPolicy.openRouterModelId(it.id) != null }
     val filtered = availableModels.filter { it.id.contains(query.trim(), ignoreCase = true) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1754,12 +1703,28 @@ private fun ModelsScreen(
         item {
             Card(shape = RoundedCornerShape(17.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                 Text(
-                    "تا ۱۰ مدل را به تیم اضافه کن. متخصصان به‌صورت موازی درخواست می‌فرستند و مدل‌ها به ترتیب بین نقش‌ها تخصیص می‌یابند.",
+                    "برای چت و ساخت پروژه، فقط یک مدل رایگان OpenRouter فعال است. با انتخاب مدل دیگر، انتخاب قبلی جایگزین می‌شود؛ اجرای چندمدلی در مسیر اصلی استفاده نمی‌شود.",
                     modifier = Modifier.padding(14.dp),
                     fontSize = 12.sp,
                     lineHeight = 20.sp,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
+            }
+        }
+        if (!isConnected) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Text(
+                        "برای فعال‌کردن مدل‌ها، از بخش تنظیمات کلید OpenRouter را ثبت کن. کلید به‌صورت رمزگذاری‌شده روی همین دستگاه نگهداری می‌شود.",
+                        modifier = Modifier.padding(14.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
             }
         }
         item {
@@ -1786,10 +1751,10 @@ private fun ModelsScreen(
                             Text("Qwen3 0.6B · LiteRT-LM · INT4", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (localModelInstalled) {
-                            FilterChip(
-                                selected = LocalModelCatalog.MODEL_ID in selectedModels,
-                                onClick = onToggleLocalModel,
-                                label = { Text(if (LocalModelCatalog.MODEL_ID in selectedModels) "فعال" else "افزودن") }
+                            Text(
+                                "نصب‌شده · مستقل از چت آنلاین",
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.secondary
                             )
                         }
                     }
@@ -1837,7 +1802,13 @@ private fun ModelsScreen(
             }
         }
         item {
-            Text("مدل‌های انتخاب‌شده: ${selectedModels.size} از ۱۰", color = MaterialTheme.colorScheme.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "مدل رایگان فعال: " + (selectedModels.firstOrNull { ModelRoutingPolicy.openRouterModelId(it) != null }
+                    ?.removePrefix(OpenRouterClient.MODEL_ID_PREFIX) ?: "انتخاب نشده"),
+                color = MaterialTheme.colorScheme.secondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         if (loading) {
             item { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("در حال دریافت فهرست مدل‌ها...") } }
@@ -1859,7 +1830,7 @@ private fun ModelsScreen(
                     Text(model.id.removePrefix(OpenRouterClient.MODEL_ID_PREFIX), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(model.provider ?: "Inference Provider · چت", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                FilterChip(selected = selected, onClick = { onToggle(model) }, label = { Text(if (selected) "عضو تیم" else "افزودن") })
+                FilterChip(selected = selected, onClick = { onToggle(model) }, label = { Text(if (selected) "فعال" else "انتخاب") })
             }
         }
         item {
@@ -1870,9 +1841,9 @@ private fun ModelsScreen(
                 onValueChange = onManualModelChange,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("مثلاً organization/model-name") }
+                label = { Text("شناسه مدل · مانند openrouter:vendor/model:free") }
             )
-            Button(onClick = onAddManualModel, enabled = manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
+            Button(onClick = onAddManualModel, enabled = isConnected && manualModelId.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("افزودن مدل") }
         }
     }
 }
@@ -1913,7 +1884,7 @@ private fun SettingsScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item { ScreenHeading("افزونه‌ها", "سرویس‌هایی که مدیر برای انجام کارها استفاده می‌کند") }
+        item { ScreenHeading("اتصال‌ها و مدل‌ها", "تنظیم مدل هوش مصنوعی و دسترسی امن GitHub برای اجرای پروژه‌ها") }
         item {
             AppUpdateCard(
                 updateInfo = appUpdateInfo,
@@ -1935,7 +1906,7 @@ private fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Hugging Face", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                username?.let { "متصل به‌عنوان $it" } ?: "مدل‌های هوش مصنوعی",
+                                username?.let { "متصل به‌عنوان $it" } ?: "اختیاری · برای چت و ساخت پروژه لازم نیست",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2007,7 +1978,7 @@ private fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("OpenRouter", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (openRouterConnected) "متصل · مدل‌های رایگان فعال" else "اتصال به چندین مدل هوش مصنوعی رایگان",
+                                if (openRouterConnected) "متصل · مدل‌های رایگان فعال" else "یک مدل رایگان برای چت و ساخت پروژه",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
