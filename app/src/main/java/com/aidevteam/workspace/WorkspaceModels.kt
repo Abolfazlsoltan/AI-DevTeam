@@ -147,6 +147,20 @@ object WorkspacePolicy {
 
     fun calculateProjectBytes(files: List<WorkspaceFile>): Int =
         files.sumOf { it.content.toByteArray(Charsets.UTF_8).size }
+
+    /** Paths with a retained prior revision but no current file are explicit local deletions. */
+    fun findDeletedPaths(
+        revisions: List<FileRevision>,
+        currentFiles: List<WorkspaceFile>
+    ): List<String> {
+        val currentPaths = currentFiles.mapTo(mutableSetOf()) { it.path }
+        return revisions.asSequence()
+            .map { it.path }
+            .filter { it !in currentPaths && !isSensitivePath(it) }
+            .distinct()
+            .sorted()
+            .toList()
+    }
 }
 
 object WorkspaceIds {
