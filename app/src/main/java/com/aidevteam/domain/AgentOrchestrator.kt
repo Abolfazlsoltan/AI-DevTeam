@@ -1,6 +1,7 @@
 package com.aidevteam.domain
 
 import com.aidevteam.data.HuggingFaceClient
+import com.aidevteam.data.OpenRouterClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -8,18 +9,23 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
-import com.aidevteam.offline.LocalModelCatalog
 import com.aidevteam.offline.LocalModelRuntime
 
 class AgentOrchestrator(
-    private val client: HuggingFaceClient,
-    private val localRuntime: LocalModelRuntime? = null
+    client: HuggingFaceClient,
+    private val localRuntime: LocalModelRuntime? = null,
+    private val gateway: ModelProviderGateway = ModelProviderGateway(
+        huggingFace = client,
+        openRouter = OpenRouterClient(),
+        localRuntime = localRuntime
+    )
 ) {
     suspend fun runProject(
         request: String,
         token: String,
         modelPool: List<String>,
         parallelism: Int,
+        openRouterToken: String = "",
         promptOverrides: Map<String, String> = emptyMap(),
         onProgress: suspend (AgentProgress) -> Unit
     ): AgentReport {
@@ -66,11 +72,13 @@ class AgentOrchestrator(
             حداقل دو نقش و حداکثر هشت نقش انتخاب کن.
         """.trimIndent()
 
-        val planningResult: Result<String> = try {
+        val planningResult: Result<ModelCompletion> = try {
             Result.success(
                 complete(
                     token = token,
-                    model = managerModel,
+                    openRouterToken = openRouterToken,
+                    preferredModel = managerModel,
+                    modelPool = modelPool,
                     systemPrompt = managerSystemPrompt,
                     userPrompt = planningPrompt,
                     maxTokens = 1100
@@ -83,6 +91,7 @@ class AgentOrchestrator(
         }
 
         val plannedTasks = planningResult.getOrNull()
+            ?.content
             ?.let { raw -> runCatching { parseSpecialistTasks(raw) }.getOrNull() }
             .orEmpty()
 
@@ -153,17 +162,19 @@ class AgentOrchestrator(
                             val systemPrompt = promptOverrides[role.id]
                                 ?.takeIf { it.isNotBlank() } ?: role.systemPrompt
 
-                            val output = complete(
+                            val completion = complete(
                                 token = token,
-                                model = model,
+                                openRouterToken = openRouterToken,
+                                preferredModel = model,
+                                modelPool = modelPool,
                                 systemPrompt = systemPrompt,
                                 userPrompt = userTask
                             )
                             AgentProgress(
                                 role,
-                                model,
+                                completion.modelId,
                                 AgentStatus.COMPLETED,
-                                output = output
+                                output = completion.content
                             ).also { onProgress(it) }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -223,11 +234,13 @@ class AgentOrchestrator(
         val finalReport = try {
             complete(
                 token = token,
-                model = managerModel,
+                openRouterToken = openRouterToken,
+                preferredModel = managerModel,
+                modelPool = modelPool,
                 systemPrompt = managerSystemPrompt + "\n\n" + synthesisPrompt,
                 userPrompt = "درخواست کاربر:\n" + request + "\n\nگزارش متخصصان:\n" + material,
                 maxTokens = 2600
-            )
+            ).content
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -253,25 +266,21 @@ class AgentOrchestrator(
 
     private suspend fun complete(
         token: String,
-        model: String,
+        openRouterToken: String,
+        preferredModel: String,
+        modelPool: List<String>,
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 1800
-    ): String {
-        if (model == LocalModelCatalog.MODEL_ID) {
-            val runtime = localRuntime
-                ?: throw IllegalStateException("موتور مدل آفلاین راه‌اندازی نشده است.")
-            return runtime.complete(systemPrompt = systemPrompt, userPrompt = userPrompt)
-        }
-        if (token.isBlank()) throw IllegalStateException("برای مدل آنلاین باید حساب Hugging Face متصل باشد.")
-        return client.chatCompletion(
-            token = token,
-            model = model,
-            systemPrompt = systemPrompt,
-            userPrompt = userPrompt,
-            maxTokens = maxTokens
-        )
-    }
+    ): ModelCompletion = gateway.complete(
+        preferredModel = preferredModel,
+        candidates = modelPool,
+        huggingFaceToken = token,
+        openRouterToken = openRouterToken,
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        maxTokens = maxTokens
+    )
 
     private fun parseSpecialistTasks(raw: String): Map<String, String> {
         val start = raw.indexOf('{')
