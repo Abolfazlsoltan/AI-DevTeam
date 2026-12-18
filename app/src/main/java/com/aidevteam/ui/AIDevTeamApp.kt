@@ -126,6 +126,9 @@ import com.aidevteam.domain.AgentStatus
 import com.aidevteam.domain.ModelRoutingPolicy
 import com.aidevteam.domain.SpecialistRegistry
 import com.aidevteam.workspace.ChangeBatch
+import com.aidevteam.workspace.FileOperation
+import com.aidevteam.workspace.LocalScaffold
+import com.aidevteam.workspace.ProposedFileChange
 import com.aidevteam.workspace.ChangeBatchStatus
 import com.aidevteam.workspace.WorkspaceBuildService
 import com.aidevteam.workspace.WorkspacePolicy
