@@ -126,6 +126,9 @@ import com.aidevteam.domain.AgentStatus
 import com.aidevteam.domain.ModelRoutingPolicy
 import com.aidevteam.domain.SpecialistRegistry
 import com.aidevteam.workspace.ChangeBatch
+import com.aidevteam.workspace.FileOperation
+import com.aidevteam.workspace.LocalScaffold
+import com.aidevteam.workspace.ProposedFileChange
 import com.aidevteam.workspace.ChangeBatchStatus
 import com.aidevteam.workspace.WorkspaceBuildService
 import com.aidevteam.workspace.WorkspacePolicy
@@ -965,29 +968,55 @@ fun AIDevTeamApp() {
             }
             return
         }
-        val modelId = selectedModels.sorted().firstOrNull {
-            ModelRoutingPolicy.openRouterModelId(it) != null
+        val modelPool = selectedModels.toList().sorted().filter { id ->
+            when {
+                ModelRoutingPolicy.isLocalModel(id) -> localModelInstalled
+                ModelRoutingPolicy.isOpenRouterModel(id) ->
+                    !apiKey.isBlank() && ModelRoutingPolicy.openRouterModelId(id) != null
+                else -> !token.isNullOrBlank()
+            }
         }
-        if (modelId == null) {
-            workspaceBuildMessage = "برای ساخت تغییرات فایل، یک مدل رایگان OpenRouter انتخاب کن."
+        if (modelPool.isEmpty()) {
+            workspaceBuildMessage = "هیچ مدل انتخاب‌شده‌ای برای ارائه‌دهندهٔ متصل یا مدل محلیِ نصب‌شده در دسترس نیست."
             workspaceBuildError = true
             activeTab = AppTab.MODELS
             return
         }
         scope.launch {
             workspaceBuildRunning = true
-            workspaceBuildMessage = "ایجنت برنامه‌نویس در حال بررسی فایل‌های پروژه است..."
+            workspaceBuildMessage = "مدیر تیم در حال تقسیم وظیفه بین متخصصان است..."
             workspaceBuildError = false
             workspacePendingBatch = null
             progress.clear()
             try {
+                val specialistReport = AgentOrchestrator(client, localRuntime).runProject(
+                    request = request,
+                    token = token.orEmpty(),
+                    modelPool = modelPool,
+                    parallelism = parallelism.toInt().coerceIn(1, 10),
+                    openRouterToken = apiKey,
+                    promptOverrides = prompts,
+                    onProgress = { item ->
+                        progress[item.role.id] = item
+                        val status = when (item.status) {
+                            AgentStatus.QUEUED -> "در صف"
+                            AgentStatus.RUNNING -> "در حال اجرا"
+                            AgentStatus.COMPLETED -> "تحلیل تکمیل شد"
+                            AgentStatus.FAILED -> "ناموفق"
+                        }
+                        workspaceBuildMessage = "${item.role.title}: $status"
+                    }
+                ).finalReport
+
+                val primaryModel = modelPool.first()
                 val result = WorkspaceBuildService(client, workspaceStore).proposeChanges(
                     projectId = project.id,
                     request = request,
-                    token = "",
-                    modelId = modelId,
+                    token = token.orEmpty(),
+                    modelId = primaryModel,
                     openRouterToken = apiKey,
-                    modelPool = listOf(modelId),
+                    modelPool = modelPool,
+                    specialistReport = specialistReport,
                     onStatus = { message ->
                         workspaceBuildMessage = message
                         workspaceBuildError = false
