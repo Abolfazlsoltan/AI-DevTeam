@@ -12,14 +12,18 @@ import org.json.JSONObject
 import com.aidevteam.offline.LocalModelRuntime
 
 class AgentOrchestrator(
-    client: HuggingFaceClient,
-    private val localRuntime: LocalModelRuntime? = null,
-    private val gateway: ModelProviderGateway = ModelProviderGateway(
-        huggingFace = client,
-        openRouter = OpenRouterClient(),
-        localRuntime = localRuntime
-    )
+    private val completionGateway: CompletionGateway
 ) {
+    constructor(
+        client: HuggingFaceClient,
+        localRuntime: LocalModelRuntime? = null,
+        gateway: ModelProviderGateway = ModelProviderGateway(
+            huggingFace = client,
+            openRouter = OpenRouterClient(),
+            localRuntime = localRuntime
+        )
+    ) : this(GatewayCompletionAdapter(gateway))
+
     suspend fun runProject(
         request: String,
         token: String,
@@ -263,7 +267,6 @@ class AgentOrchestrator(
         )
     }
 
-
     private suspend fun complete(
         token: String,
         openRouterToken: String,
@@ -272,14 +275,16 @@ class AgentOrchestrator(
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 1800
-    ): ModelCompletion = gateway.complete(
-        preferredModel = preferredModel,
-        candidates = modelPool,
-        huggingFaceToken = token,
-        openRouterToken = openRouterToken,
-        systemPrompt = systemPrompt,
-        userPrompt = userPrompt,
-        maxTokens = maxTokens
+    ): ModelCompletion = completionGateway.complete(
+        CompletionRequest(
+            preferredModel = preferredModel,
+            candidates = modelPool,
+            huggingFaceToken = token,
+            openRouterToken = openRouterToken,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            maxTokens = maxTokens
+        )
     )
 
     private fun parseSpecialistTasks(raw: String): Map<String, String> {
