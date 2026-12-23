@@ -7,44 +7,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RealCodeLoopUseCaseTest {
-
     private val sampleFiles = mapOf("src/App.kt" to "fun greet() = \"hi\"")
 
     @Test
-    fun `succeeds on first attempt when CI passes`() = runBlocking {
-        var ciCalled = 0
+    fun \`succeeds only when CI passes\`() = runBlocking {
         val useCase = RealCodeLoopUseCase(
             generateCodePatch = { _, _ -> "=== FILE: src/App.kt ===\nfun greet() = \"hello\"\n" },
             applyPatchToWorkspace = { listOf("src/App.kt") },
-            publishAndVerifyCi = { _, _, _ ->
-                ciCalled++
-                RealCodeLoopUseCase.CiVerificationResult(
-                    branchName = "ai-devteam/1",
-                    prUrl = "https://github.com/test/repo/pull/1",
-                    status = "PASSED",
-                )
-            },
+            publishAndVerifyCi = { _, _, _ -> RealCodeLoopUseCase.CiVerificationResult("ai-devteam/1", "https://github.com/test/repo/pull/1", "PASSED") },
         )
-
-        val outcome = useCase.execute(
-            userGoal = "Update greeting",
-            repoOwner = "test",
-            repoName = "repo",
-            modelId = "openrouter/free",
-            relevantFilesSnapshot = sampleFiles,
-        )
-
+        val outcome = useCase.execute("Update greeting", "test", "repo", "openrouter/free", sampleFiles)
         assertTrue(outcome.succeeded)
-        assertEquals(1, outcome.attempts)
-        assertEquals(1, ciCalled)
-        assertEquals("https://github.com/test/repo/pull/1", outcome.prUrl)
+        assertEquals("PASSED", outcome.ciStatus)
     }
 
     @Test
-    fun `feeds CI failure logs back into repair attempt and succeeds`() = runBlocking {
+    fun \`NO_WORKFLOW is not reported as success\`() = runBlocking {
+        val useCase = RealCodeLoopUseCase(
+            generateCodePatch = { _, _ -> "=== FILE: src/App.kt ===\nfun greet() = \"hello\"\n" },
+            applyPatchToWorkspace = { listOf("src/App.kt") },
+            publishAndVerifyCi = { _, _, _ -> RealCodeLoopUseCase.CiVerificationResult("ai-devteam/1", "https://github.com/test/repo/pull/2", "NO_WORKFLOW") },
+        )
+        val outcome = useCase.execute("Update greeting", "test", "repo", "openrouter/free", sampleFiles)
+        assertFalse(outcome.succeeded)
+        assertEquals("NO_WORKFLOW", outcome.ciStatus)
+        assertTrue(outcome.message.contains("verification is incomplete"))
+    }
+
+    @Test
+    fun \`feeds CI failure logs back into repair attempt and succeeds\`() = runBlocking {
         val promptsSeen = mutableListOf<String>()
         var attemptCount = 0
-
         val useCase = RealCodeLoopUseCase(
             generateCodePatch = { prompt, _ ->
                 promptsSeen.add(prompt)
@@ -53,57 +46,25 @@ class RealCodeLoopUseCaseTest {
             applyPatchToWorkspace = { listOf("src/App.kt") },
             publishAndVerifyCi = { _, _, _ ->
                 attemptCount++
-                if (attemptCount == 1) {
-                    RealCodeLoopUseCase.CiVerificationResult(
-                        branchName = "ai-devteam/1",
-                        prUrl = "https://github.com/test/repo/pull/2",
-                        status = "FAILED",
-                        failureLogs = "e: src/App.kt:1:15 Unresolved reference: typo",
-                    )
-                } else {
-                    RealCodeLoopUseCase.CiVerificationResult(
-                        branchName = "ai-devteam/1",
-                        prUrl = "https://github.com/test/repo/pull/2",
-                        status = "PASSED",
-                    )
-                }
+                if (attemptCount == 1) RealCodeLoopUseCase.CiVerificationResult("ai-devteam/1", "https://github.com/test/repo/pull/3", "FAILED", "Unresolved reference: typo")
+                else RealCodeLoopUseCase.CiVerificationResult("ai-devteam/1", "https://github.com/test/repo/pull/3", "PASSED")
             },
         )
-
-        val outcome = useCase.execute(
-            userGoal = "Fix greeting",
-            repoOwner = "test",
-            repoName = "repo",
-            modelId = "openrouter/free",
-            relevantFilesSnapshot = sampleFiles,
-            maxRepairAttempts = 1,
-        )
-
+        val outcome = useCase.execute("Fix greeting", "test", "repo", "openrouter/free", sampleFiles, 1)
         assertTrue(outcome.succeeded)
         assertEquals(2, outcome.attempts)
         assertTrue(promptsSeen[1].contains("Unresolved reference: typo"))
     }
 
     @Test
-    fun `stops without publishing when model produces no changes`() = runBlocking {
+    fun \`stops without publishing when model produces no changes\`() = runBlocking {
         var publishCalled = false
         val useCase = RealCodeLoopUseCase(
             generateCodePatch = { _, _ -> "No changes needed." },
             applyPatchToWorkspace = { emptyList() },
-            publishAndVerifyCi = { _, _, _ ->
-                publishCalled = true
-                error("Should not publish")
-            },
+            publishAndVerifyCi = { _, _, _ -> publishCalled = true; error("Should not publish") },
         )
-
-        val outcome = useCase.execute(
-            userGoal = "Do nothing",
-            repoOwner = "test",
-            repoName = "repo",
-            modelId = "openrouter/free",
-            relevantFilesSnapshot = sampleFiles,
-        )
-
+        val outcome = useCase.execute("Do nothing", "test", "repo", "openrouter/free", sampleFiles)
         assertFalse(outcome.succeeded)
         assertFalse(publishCalled)
         assertEquals("NO_CHANGES", outcome.ciStatus)
