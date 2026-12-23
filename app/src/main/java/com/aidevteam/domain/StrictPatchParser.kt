@@ -31,7 +31,7 @@ object StrictPatchParser {
     fun sanitizePath(rawPath: String): String? {
         val candidate = rawPath.trim()
         if (candidate.isBlank() || candidate.contains('\u0000')) return null
-        if (candidate.startsWith("/") || candidate.startsWith("\\\\") ||
+        if (candidate.startsWith("/") || candidate.startsWith("\\") ||
             Regex("^[A-Za-z]:").containsMatchIn(candidate)
         ) return null
         val segments = candidate.replace('\\', '/').split('/')
