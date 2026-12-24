@@ -172,7 +172,7 @@ fun WorkspaceScreen(
                     }
                     if (projects.isEmpty()) {
                         Text(
-                            "هنوز پروژه‌ای نساخته‌ای. یک فضای کاری بساز تا فایل‌ها و تغییرات تیم در آن ذخیره شوند.",
+                            "هنوز پروژه‌ای نساخته‌ای. یک فضای کاری بساز تا فایل‌ها، پیشنهادها و تاریخچه تغییراتت در آن نگهداری شوند.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 19.sp
@@ -232,7 +232,7 @@ fun WorkspaceScreen(
                         }
                         if (files.isEmpty()) {
                             Text(
-                                "این پروژه هنوز فایلی ندارد. فایل را دستی بساز یا درخواست ساخت را به تیم بده.",
+                                "این پروژه هنوز فایلی ندارد. فایل را دستی بساز یا از دستیار بخواه پیشنهاد ایجاد فایل آماده کند.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 19.sp
@@ -361,10 +361,10 @@ fun WorkspaceScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
-                            Text("ساخت و توسعه با تیم", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("ساخت و توسعه با دستیار", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                         Text(
-                            "درخواست را شرح بده. تیم آن را تحلیل می‌کند و متخصص برنامه‌نویس یک بسته تغییر فایل پیشنهاد می‌دهد.",
+                            "درخواست را شرح بده. یک مدل رایگان OpenRouter پیشنهاد تغییر فایل‌ها را آماده می‌کند؛ پیش از اعمال، می‌توانی جزئیات و ریسک هر تغییر را بازبینی کنی.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 18.sp
@@ -385,7 +385,7 @@ fun WorkspaceScreen(
                             if (isBuilding) {
                                 CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("تیم در حال کار است...")
+                                Text("دستیار در حال بررسی پروژه است...")
                             } else {
                                 Icon(Icons.Default.Code, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
@@ -394,7 +394,7 @@ fun WorkspaceScreen(
                         }
                         if (!canBuild) {
                             Text(
-                                "برای اجرای تیم، حساب Hugging Face و دست‌کم یک مدل باید متصل و انتخاب شده باشند.",
+                                "برای ساخت پیشنهاد، کلید OpenRouter را در تنظیمات ثبت کن و یک مدل رایگان انتخاب کن.",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -513,7 +513,7 @@ fun WorkspaceScreen(
                                     onClick = { onRequestRemoteFix(currentProject) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("ارسال خطا به تیم برای پیشنهاد اصلاح")
+                                    Text("درخواست تحلیل خطای CI از دستیار")
                                 }
                             }
                         }
