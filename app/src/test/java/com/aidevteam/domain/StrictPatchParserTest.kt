@@ -7,13 +7,13 @@ import org.junit.Test
 
 class StrictPatchParserTest {
     @Test
-    fun \`parses file blocks and strips outer markdown fences\`() {
+    fun parsesFileBlocksAndStripsOuterMarkdownFences() {
         val raw = """
             Here are the updated files:
             === FILE: app/src/main/java/Main.kt ===
-            \`\`\`kotlin
+            ```kotlin
             fun main() { println("hello") }
-            \`\`\`
+            ```
             === FILE: README.md ===
             # Updated
             === END FILE ===
@@ -22,18 +22,18 @@ class StrictPatchParserTest {
         assertEquals(2, patches.size)
         assertEquals("app/src/main/java/Main.kt", patches[0].path)
         assertTrue(patches[0].content.contains("""println("hello")"""))
-        assertTrue(!patches[0].content.contains("\`\`\`"))
+        assertTrue(!patches[0].content.contains("```"))
         assertEquals("README.md", patches[1].path)
         assertEquals("# Updated\n", patches[1].content)
     }
 
     @Test
-    fun \`parses fenced blocks with file header comments as fallback\`() {
+    fun parsesFencedBlocksWithFileHeaderCommentsAsFallback() {
         val raw = """
-            \`\`\`kotlin
+            ```kotlin
             // file: src/Helper.kt
             object Helper { fun ping() = "pong" }
-            \`\`\`
+            ```
         """.trimIndent()
         val patches = StrictPatchParser.parse(raw)
         assertEquals(1, patches.size)
@@ -42,7 +42,7 @@ class StrictPatchParserTest {
     }
 
     @Test
-    fun \`rejects traversal absolute Unix Windows and UNC paths\`() {
+    fun rejectsTraversalAbsoluteUnixWindowsAndUncPaths() {
         listOf(
             "../secrets.txt", "src/../secrets.txt", "/etc/passwd",
             "C:\\Windows\\win.ini", "c:/Windows/win.ini",
@@ -55,7 +55,7 @@ class StrictPatchParserTest {
     }
 
     @Test
-    fun \`returns empty list when model outputs only prose\`() {
+    fun returnsEmptyListWhenModelOutputsOnlyProse() {
         assertTrue(StrictPatchParser.parse("Everything looks good, no changes needed.").isEmpty())
     }
 }
