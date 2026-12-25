@@ -10,7 +10,7 @@ class RealCodeLoopUseCaseTest {
     private val sampleFiles = mapOf("src/App.kt" to "fun greet() = \"hi\"")
 
     @Test
-    fun \`succeeds only when CI passes\`() = runBlocking {
+    fun succeedsOnlyWhenCiPasses() = runBlocking {
         val useCase = RealCodeLoopUseCase(
             generateCodePatch = { _, _ -> "=== FILE: src/App.kt ===\nfun greet() = \"hello\"\n" },
             applyPatchToWorkspace = { listOf("src/App.kt") },
@@ -22,7 +22,7 @@ class RealCodeLoopUseCaseTest {
     }
 
     @Test
-    fun \`NO_WORKFLOW is not reported as success\`() = runBlocking {
+    fun noWorkflowIsNotReportedAsSuccess() = runBlocking {
         val useCase = RealCodeLoopUseCase(
             generateCodePatch = { _, _ -> "=== FILE: src/App.kt ===\nfun greet() = \"hello\"\n" },
             applyPatchToWorkspace = { listOf("src/App.kt") },
@@ -35,7 +35,7 @@ class RealCodeLoopUseCaseTest {
     }
 
     @Test
-    fun \`feeds CI failure logs back into repair attempt and succeeds\`() = runBlocking {
+    fun feedsCiFailureLogsBackIntoRepairAttemptAndSucceeds() = runBlocking {
         val promptsSeen = mutableListOf<String>()
         var attemptCount = 0
         val useCase = RealCodeLoopUseCase(
@@ -57,7 +57,7 @@ class RealCodeLoopUseCaseTest {
     }
 
     @Test
-    fun \`stops without publishing when model produces no changes\`() = runBlocking {
+    fun stopsWithoutPublishingWhenModelProducesNoChanges() = runBlocking {
         var publishCalled = false
         val useCase = RealCodeLoopUseCase(
             generateCodePatch = { _, _ -> "No changes needed." },
