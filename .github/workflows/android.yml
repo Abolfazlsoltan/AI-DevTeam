@@ -24,6 +24,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Validate autonomous runner sources and configuration
+        run: |
+          python -m py_compile automation/agents/run_agent.py automation/agents/publish_patch.py
+          python -m json.tool automation/repositories.json > /dev/null
+          ruby -e "require 'yaml'; YAML.load_file('.github/workflows/autonomous-development.yml')"
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:

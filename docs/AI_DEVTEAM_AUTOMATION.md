@@ -63,7 +63,7 @@ The app's GitHub Device Flow token is separate from this Actions Secret. The And
 - Each agent run uses an ephemeral Docker sandbox. The runner is removed after completion.
 - A Pull Request is created for human review; no automatic merge is performed.
 
-This is scheduled automation, not an always-on or unlimited service. GitHub-hosted runner quotas and OpenRouter model limits still apply. GitHub may delay scheduled workflows during high load. Private repository archives are downloaded on the host runner with the Actions Secret, then uploaded into the sandbox; the token itself is never transferred to the sandbox.
+This is scheduled automation, not an always-on or unlimited service. GitHub-hosted runner quotas and OpenRouter model limits still apply. GitHub may delay scheduled workflows during high load. Private repository archives are downloaded on the host runner with the Actions Secret, filtered for sensitive paths and common credential patterns, then uploaded into the sandbox; the token itself is never transferred to the sandbox. Files matching the sensitive path/content filters are omitted from the agent's source snapshot.
 
 ## Safety and product boundaries
 

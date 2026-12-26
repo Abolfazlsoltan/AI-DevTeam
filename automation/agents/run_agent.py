@@ -6,14 +6,16 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import io
 import os
 import platform
+import tarfile
 import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import SecretStr
@@ -28,6 +30,90 @@ from openhands.workspace import DockerWorkspace
 API_ROOT = "https://api.github.com"
 MAX_ARCHIVE_BYTES = 90 * 1024 * 1024
 MAX_PATCH_BYTES = 2_500_000
+MAX_SNAPSHOT_UNPACKED_BYTES = 260 * 1024 * 1024
+SENSITIVE_PATH_PARTS = {
+    ".git", ".ssh", ".aws", ".gnupg", "credentials", "secrets",
+    "keystore", "signing", "private", "service-accounts",
+}
+SENSITIVE_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".mobileprovision")
+SECRET_CONTENT_PATTERNS = (
+    re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(rb"\bgh[pousr]_[A-Za-z0-9_]{30,}\b"),
+    re.compile(rb"\bgithub_pat_[A-Za-z0-9_]{30,}\b"),
+    re.compile(rb"\bsk-or-v1-[A-Za-z0-9_-]{24,}\b"),
+    re.compile(rb"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(rb"\bhf_[A-Za-z0-9]{20,}\b"),
+)
+
+
+def contains_secret(data: bytes) -> bool:
+    return any(pattern.search(data) for pattern in SECRET_CONTENT_PATTERNS)
+
+
+def redact_text(value: str) -> str:
+    result = value
+    for pattern in SECRET_CONTENT_PATTERNS:
+        result = pattern.sub(b"[REDACTED_SECRET]", result.encode("utf-8", "replace")).decode("utf-8", "replace")
+    return result
+
+
+def sanitize_repository_archive(raw_archive: bytes) -> tuple[bytes, int, int]:
+    """Remove secret-bearing paths/files before source is transferred to the agent sandbox."""
+    source = io.BytesIO(raw_archive)
+    target = io.BytesIO()
+    kept_files = 0
+    excluded_files = 0
+    unpacked_bytes = 0
+    with tarfile.open(fileobj=source, mode="r:gz") as src:
+        with tarfile.open(fileobj=target, mode="w:gz") as dst:
+            for member in src:
+                normalized = member.name.replace("\\", "/")
+                parts = PurePosixPath(normalized).parts
+                if not parts or normalized.startswith("/") or any(part in ("", ".", "..") for part in parts):
+                    excluded_files += 1
+                    continue
+                relative_parts = parts[1:] if len(parts) > 1 else parts
+                if not relative_parts:
+                    continue
+                lower_parts = [part.lower() for part in relative_parts]
+                name = lower_parts[-1]
+                blocked = any(
+                    part in SENSITIVE_PATH_PARTS
+                    or part.startswith(".env")
+                    or part in ("local.properties", "google-services.json")
+                    for part in lower_parts
+                )
+                if blocked or member.issym() or member.islnk():
+                    excluded_files += 1
+                    continue
+                if member.isdir():
+                    info = member
+                    info.name = "/".join(relative_parts) + "/"
+                    dst.addfile(info)
+                    continue
+                if not member.isfile() or member.size > 70 * 1024 * 1024:
+                    excluded_files += 1
+                    continue
+                unpacked_bytes += member.size
+                if unpacked_bytes > MAX_SNAPSHOT_UNPACKED_BYTES:
+                    excluded_files += 1
+                    continue
+                stream = src.extractfile(member)
+                if stream is None:
+                    excluded_files += 1
+                    continue
+                content = stream.read(member.size + 1)
+                if len(content) != member.size or name.endswith(SENSITIVE_SUFFIXES) or contains_secret(content):
+                    excluded_files += 1
+                    continue
+                info = member
+                info.name = "/".join(relative_parts)
+                dst.addfile(info, io.BytesIO(content))
+                kept_files += 1
+    sanitized = target.getvalue()
+    if not sanitized or kept_files == 0:
+        raise RuntimeError("The repository snapshot contained no safe source files after credential filtering.")
+    return sanitized, kept_files, excluded_files
 
 
 def api_request(url: str, token: str, method: str = "GET", payload: dict[str, Any] | None = None) -> Any:
@@ -56,7 +142,7 @@ def read_repo_file(repo: str, path: str, token: str) -> str:
         item = api_request(url, token)
         if item.get("encoding") != "base64":
             return ""
-        return base64.b64decode(item.get("content", "")).decode("utf-8", "replace")[:18_000]
+        return redact_text(base64.b64decode(item.get("content", "")).decode("utf-8", "replace")[:18_000])
     except Exception:
         return ""
 
@@ -157,7 +243,7 @@ def choose_and_claim_issue(
             {
                 "number": item["number"],
                 "title": str(item.get("title", ""))[:180],
-                "body": str(item.get("body") or "")[:1200],
+                "body": redact_text(str(item.get("body") or "")[:1200]),
                 "labels": [label.get("name", "") for label in item.get("labels", [])],
             }
             for item in issue_candidates[:25]
@@ -274,10 +360,11 @@ def main() -> int:
         repo, github_token, api_key, model, args.task
     )
     repository_info = api_request(f"{API_ROOT}/repos/{repo}", github_token)
-    archive = get_repository_archive(repo, default_branch, github_token)
+    raw_archive = get_repository_archive(repo, default_branch, github_token)
+    archive, snapshot_files, excluded_files = sanitize_repository_archive(raw_archive)
     issue_number = int(issue["number"])
     issue_title = str(issue.get("title", "Autonomous engineering task"))
-    issue_body = str(issue.get("body") or "")[:9000]
+    issue_body = redact_text(str(issue.get("body") or "")[:9000])
     issue_url = str(issue.get("html_url", ""))
 
     llm = LLM(
@@ -390,11 +477,13 @@ Repository-specific contribution instructions must be obeyed. Start by inspectin
             "issue_url": issue_url,
             "triage_reason": triage_reason,
             "model": model,
+            "snapshot_files": snapshot_files,
+            "excluded_files": excluded_files,
             "report": report.strip(),
             "changed": bool(patch.strip()),
         }
         output_summary.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"Completed agent run for {repo} issue #{issue_number}; patch_bytes={len(patch_bytes)}")
+        print(f"Completed agent run for {repo} issue #{issue_number}; patch_bytes={len(patch_bytes)}; safe_files={snapshot_files}; excluded_files={excluded_files}")
     return 0
 
 
