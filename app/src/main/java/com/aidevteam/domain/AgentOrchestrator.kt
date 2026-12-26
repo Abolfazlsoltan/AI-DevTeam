@@ -227,7 +227,6 @@ class AgentOrchestrator(
 
         val finalReport = try {
             complete(
-                token = token,
                 openRouterToken = openRouterToken,
                 preferredModel = managerModel,
                 modelPool = modelPool,

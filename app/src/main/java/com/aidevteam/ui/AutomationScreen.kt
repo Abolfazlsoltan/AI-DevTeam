@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GitHub
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -132,7 +131,7 @@ fun AutomationScreen(
                     singleLine = true,
                     label = { Text("مخزن هدف (اختیاری)") },
                     placeholder = { Text("Abolfazlsoltan/polyforge") },
-                    leadingIcon = { Icon(Icons.Default.GitHub, contentDescription = null) }
+                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) }
                 )
                 OutlinedTextField(
                     value = task,
