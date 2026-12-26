@@ -18,9 +18,9 @@ After the sandbox run, a separate host-side publisher validates the patch, rejec
 
 The initial targets live in `automation/repositories.json`:
 
-- `Abolfazlsoltan/polyforge`
-- `Abolfazlsoltan/MarketPilot-Lab` (private)
-- `Abolfazlsoltan/AI` (NavaAI)
+- `Abolfazlsoltan/polyforge` — follows its current README and roadmap; Phase 1 explorer and measurements are substantially complete, with Phase 2 2D net preview the main unfinished product area.
+- `Abolfazlsoltan/MarketPilot-Lab` (private) — paper portfolio first; production exchange connectors remain read-only, and order testing is restricted to explicit user-confirmed Binance Spot Testnet actions.
+- `Abolfazlsoltan/AI` (NavaAI) — separate Android/web/cloud assistant; preserve Kitani-first routing and Supabase/Vault security boundaries.
 
 They remain separate products with separate source trees, authentication, deployment, and roadmaps. The same development organization can work on their Issues without merging their applications into AI-DevTeam.
 

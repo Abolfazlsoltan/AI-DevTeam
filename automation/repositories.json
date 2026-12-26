@@ -3,20 +3,20 @@
     {
       "full_name": "Abolfazlsoltan/polyforge",
       "enabled": true,
-      "purpose": "Interactive 3D geometry with manufacturable outputs: nets, STL with thickness, and physical fabrication features.",
-      "instructions": "Read README.md, CONTRIBUTING.md and AGENTS.md before selecting work. Follow the current Phase 1 roadmap. Check and claim one existing related open Issue before coding; if none exists, create and claim one focused Issue. Implement exactly one scoped unfinished task per run. Do not repeat the already completed Platonic-solids dataset task described by the owner as PR #2. Geometry logic belongs in src/core and rendering in src/viewer. Keep npm install && npm run dev viable. Update README roadmap checkboxes/status when appropriate. Do not merge."
+      "purpose": "Polyhedron geometry-to-fabrication workspace: explore solids, calculate measurements, unfold 2D nets, and produce validated fabrication exports.",
+      "instructions": "Read README.md, CONTRIBUTING.md, AGENTS.md, docs/PRODUCT_ROADMAP.md, and docs/ARCHITECTURE.md before choosing work. Do not treat Phase 1 as unfinished: the current roadmap marks the five-solid explorer and measurements complete. Prioritize remaining Phase 1 empty/error states and short in-app help when they are the highest-value open issues; otherwise continue Phase 2 by implementing and testing the interactive 2D net preview. Respect the current Phase 2 net model, spanning-tree unfolding, overlap reporting, glue tabs, and dimensioned SVG. Do not repeat canonical Platonic-solid data, core-to-viewer integration, solid selector, measurements, highlighting, or SVG/glue-tab work already merged. Geometry logic belongs in src/core; Three.js rendering belongs in src/viewer; UI belongs in src/ui; composition belongs in src/app. Never make core depend on Three.js, DOM, or browser globals. Keep npm ci, npm run typecheck, npm test, npm run build, and npm run dev viable. Each run must claim one existing focused Issue before edits, or create and claim one roadmap-grounded Issue. Update roadmap only for verified behavior. Do not merge."
     },
     {
       "full_name": "Abolfazlsoltan/MarketPilot-Lab",
       "enabled": true,
-      "purpose": "Crypto market analysis and portfolio application.",
-      "instructions": "Read the repository guidance before editing. Preserve the existing separation of paper trading and real trading. Never enable, initiate, or execute real-money orders; do not create code that bypasses explicit user confirmation for a live trade. Prefer correctness, testing, security, diagnostics, and read-only market-data integration. Keep this repository separate from NavaAI. Do not merge."
+      "purpose": "Persian-first crypto market analysis and learning application with a virtual paper portfolio and read-only real-account balance connectors.",
+      "instructions": "Read README.md and any repository-specific instructions before editing. The production app is paper-only: preserve the virtual portfolio, closed-candle indicator logic, data privacy, and user-confirmed safeguards. Production Binance/Nobitex balance connectors are read-only; never add production orders, transfers, deposits, or withdrawals. Binance Spot Testnet is an isolated virtual sandbox and may only support explicitly user-confirmed Testnet orders on the fixed Testnet host. Never route a Testnet order to production. Keep API credentials in local encrypted storage or server-side environment configuration; never put secrets in frontend code, browser storage, logs, generated patches, or Git history. Do not convert educational signals into financial recommendations or claims of guaranteed returns. Do not merge."
     },
     {
       "full_name": "Abolfazlsoltan/AI",
       "enabled": true,
-      "purpose": "NavaAI assistant application for Persian chat, model routing, cloud sync, and mobile/web clients.",
-      "instructions": "This repository is NavaAI, not AI-DevTeam. Keep it a distinct product and do not copy/merge its app UI into AI-DevTeam. Preserve Supabase Auth, RLS, Vault, per-user storage isolation, diagnostics privacy, and provider-key boundaries. Never expose or log provider credentials. Follow the repository's own README, workflows, and project-specific instructions. Do not merge."
+      "purpose": "NavaAI Persian RTL assistant across Android, web, and cloud, with Kitani primary model routing, optional specialist capabilities, Supabase sync, and secure admin tooling.",
+      "instructions": "This repository is NavaAI, not AI-DevTeam. Keep it a distinct product and do not copy/merge its app UI into AI-DevTeam. Preserve the Kitani primary model route and explicit specialist-failure behavior unless a focused issue and user-approved design call for change. Preserve Supabase Auth, JWT verification, RLS, Vault, per-user private Storage isolation, diagnostics privacy, and provider-key boundaries. Never expose, log, or commit provider credentials, bootstrap tokens, service-role keys, or signing secrets. Follow the repository's own README, CI, deployment and security rules. Do not merge."
     }
   ]
 }
