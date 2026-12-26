@@ -520,7 +520,7 @@ def main() -> int:
             "git -C /workspace/repository status --short",
         )
 
-        agent = get_default_agent(llm=llm, cli_mode=True)
+        agent = get_default_agent(llm=llm, cli_mode=False)
         tool_names = {getattr(tool, "name", "") for tool in agent.tools}
         extra_tools = []
         if TaskToolSet.name not in tool_names:

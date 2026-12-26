@@ -30,7 +30,7 @@ register_agent(
     factory_func=create_probe,
     description="Validates custom specialist registration in CI.",
 )
-agent = get_default_agent(llm=llm, cli_mode=True)
+agent = get_default_agent(llm=llm, cli_mode=False)
 names = {tool.name for tool in agent.tools}
 required = {TerminalTool.name, TaskToolSet.name, BrowserToolSet.name}
 # Browser and Task are added explicitly by the production orchestrator.

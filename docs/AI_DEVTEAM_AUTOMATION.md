@@ -45,11 +45,7 @@ A Fine-grained Personal Access Token with repository access limited to the three
 
 This token is used by host-side scripts to read repo metadata and issue guidance, download repository archives, assign Issues, create branches, push the reviewed patch, and open Pull Requests. It is not uploaded to the OpenHands Docker workspace or exposed to the agent's terminal/browser tools.
 
-Create this Actions Variable:
-
-### `OPENHANDS_MODEL`
-
-A tool-capable OpenRouter model identifier. Use the LiteLLM/OpenHands format, for example `openrouter/provider/model-id`. The chosen model must support tool/function calling reliably. OpenRouter free models may have limited context, quotas, intermittent availability, or no tool calling; a free model is not guaranteed to complete an engineering run.
+By default, the runner uses `openrouter/openrouter/free`, OpenRouter's feature-filtered free-model router, which selects a model supporting required features such as tool calling. You can optionally override it by adding the Actions Variable `OPENHANDS_MODEL` with a compatible identifier such as `openrouter/provider/model-id`. Free-model context, quotas, availability, and coding quality vary; this is not a guarantee that every run will complete.
 
 The app's GitHub Device Flow token is separate from this Actions Secret. The Android app uses that token only to dispatch the workflow. Reconnect GitHub after upgrading so the app receives the added `workflow` OAuth scope.
 

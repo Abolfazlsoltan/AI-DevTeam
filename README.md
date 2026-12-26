@@ -160,9 +160,7 @@ AI DevTeam یک مسیر جداگانه برای اجرای عامل‌های ب
    - Issues: Read and write
    - Pull requests: Read and write
 
-یک Variable هم ایجاد کن:
-
-- `OPENHANDS_MODEL`: شناسه مدل ابزارپذیر با قالب `openrouter/provider/model-id`.
+به‌صورت پیش‌فرض از مسیریاب رایگان `openrouter/openrouter/free` استفاده می‌شود که مدل‌های دارای قابلیت‌های لازم مانند Tool Calling را فیلتر می‌کند. در صورت تمایل می‌توانی یک Variable اختیاری به نام `OPENHANDS_MODEL` با شناسه مدل سازگار با قالب `openrouter/provider/model-id` تنظیم کنی.
 
 توکن GitHub در Runner میزبان برای خواندن آرشیو خصوصی، مدیریت Issue و انتشار Pull Request استفاده می‌شود؛ به محیط Terminal یا Browser عامل منتقل نمی‌شود. پیش از انتقال آرشیو، مسیرهای محرمانه و فایل‌های دارای الگوهای شناخته‌شدهٔ کلید/توکن حذف می‌شوند. مخزن خصوصی MarketPilot-Lab هم از همین مسیر با انتقال آرشیو پاک‌سازی‌شده به Docker sandbox پشتیبانی می‌شود.
 

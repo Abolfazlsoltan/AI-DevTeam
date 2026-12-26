@@ -200,7 +200,7 @@ fun AutomationScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "برای فعال‌سازی، Secretهای OPENROUTER_API_KEY و AI_DEVTEAM_GITHUB_TOKEN و متغیر OPENHANDS_MODEL باید در GitHub تنظیم شوند.",
+                        "برای فعال‌سازی، Secretهای OPENROUTER_API_KEY و AI_DEVTEAM_GITHUB_TOKEN را در GitHub تنظیم کن؛ مدل پیش‌فرض از مسیریاب رایگان OpenRouter انتخاب می‌شود.",
                         fontSize = 11.sp,
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
