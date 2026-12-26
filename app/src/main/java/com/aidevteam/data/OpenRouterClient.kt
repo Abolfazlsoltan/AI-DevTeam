@@ -32,7 +32,7 @@ class OpenRouterClient {
 
     private val requestSlots = Semaphore(2)
 
-    suspend fun listFreeModels(apiKey: String): List<HuggingFaceModel> = withContext(Dispatchers.IO) {
+    suspend fun listFreeModels(apiKey: String): List<ModelOption> = withContext(Dispatchers.IO) {
         require(apiKey.isNotBlank()) { "برای دریافت مدل‌های OpenRouter، کلید API را وارد کنید." }
         val request = Request.Builder()
             .url("$BASE_URL/models")
@@ -45,7 +45,7 @@ class OpenRouterClient {
         val data = json.optJSONArray("data") ?: JSONArray()
         val freeModels = buildList {
             add(
-                HuggingFaceModel(
+                ModelOption(
                     id = AUTO_FREE_MODEL_ID,
                     provider = "OpenRouter · انتخاب خودکار مدل رایگان"
                 )
@@ -56,7 +56,7 @@ class OpenRouterClient {
                 if (!ModelRoutingPolicy.isFreeOpenRouterModel(id) || id == "openrouter/free") continue
                 val name = item.optString("name").takeIf { it.isNotBlank() }
                 add(
-                    HuggingFaceModel(
+                    ModelOption(
                         id = MODEL_ID_PREFIX + id,
                         provider = name?.let { "OpenRouter · رایگان · $it" } ?: "OpenRouter · رایگان"
                     )
@@ -64,7 +64,7 @@ class OpenRouterClient {
             }
         }
         freeModels.distinctBy { it.id }.sortedWith(
-            compareBy<HuggingFaceModel> { it.id != AUTO_FREE_MODEL_ID }.thenBy { it.id.lowercase() }
+            compareBy<ModelOption> { it.id != AUTO_FREE_MODEL_ID }.thenBy { it.id.lowercase() }
         )
     }
 

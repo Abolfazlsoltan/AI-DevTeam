@@ -1,6 +1,5 @@
 package com.aidevteam.workspace
 
-import com.aidevteam.data.HuggingFaceClient
 import com.aidevteam.data.OpenRouterClient
 import com.aidevteam.domain.SpecialistRegistry
 import org.json.JSONObject
@@ -19,11 +18,9 @@ data class WorkspaceBuildResult(
  * The model never receives a write capability; all writes go through WorkspaceStore.
  */
 class WorkspaceBuildService(
-    client: HuggingFaceClient,
     private val store: WorkspaceStore,
     private val localRuntime: LocalModelRuntime? = null,
     private val gateway: ModelProviderGateway = ModelProviderGateway(
-        huggingFace = client,
         openRouter = OpenRouterClient(),
         localRuntime = localRuntime
     )
@@ -31,7 +28,6 @@ class WorkspaceBuildService(
     suspend fun proposeChanges(
         projectId: String,
         request: String,
-        token: String,
         modelId: String,
         openRouterToken: String = "",
         modelPool: List<String> = listOf(modelId),
@@ -111,7 +107,6 @@ class WorkspaceBuildService(
         val completion = gateway.complete(
             preferredModel = modelId,
             candidates = modelPool,
-            huggingFaceToken = token,
             openRouterToken = openRouterToken,
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,

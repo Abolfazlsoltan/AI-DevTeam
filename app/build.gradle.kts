@@ -3,8 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val hfOAuthClientId = System.getenv("HUGGINGFACE_OAUTH_CLIENT_ID").orEmpty()
-    .replace("\\", "\\\\").replace("\"", "\\\"")
 val githubOAuthClientId = System.getenv("GITHUB_OAUTH_CLIENT_ID").orEmpty()
     .replace("\\", "\\\\").replace("\"", "\\\"")
 
@@ -23,7 +21,6 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("APP_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("APP_VERSION_NAME") ?: "0.1.0"
-        buildConfigField("String", "HUGGINGFACE_OAUTH_CLIENT_ID", "\"$hfOAuthClientId\"")
         buildConfigField("String", "GITHUB_OAUTH_CLIENT_ID", "\"$githubOAuthClientId\"")
     }
 

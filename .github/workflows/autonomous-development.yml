@@ -1,0 +1,128 @@
+name: Autonomous Multi-Agent Development
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repository:
+        description: "owner/name (leave blank to run all enabled repositories)"
+        required: false
+        type: string
+      task:
+        description: "Optional task override (leave blank for autonomous Issue triage)"
+        required: false
+        type: string
+  schedule:
+    - cron: "0 */12 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autonomous-development-${{ github.event.inputs.target_repository || 'scheduled' }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        name: Build and validate repository matrix
+        env:
+          TARGET_REPOSITORY: ${{ inputs.target_repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          config = json.loads(Path("automation/repositories.json").read_text())
+          enabled = {item["full_name"]: item for item in config["repositories"] if item.get("enabled")}
+          selected = os.environ.get("TARGET_REPOSITORY", "").strip()
+          if selected:
+              if selected not in enabled:
+                  raise SystemExit(f"Repository is not enabled in automation/repositories.json: {selected}")
+              targets = [enabled[selected]]
+          else:
+              targets = list(enabled.values())
+          include = [
+              {
+                  "repository": item["full_name"],
+                  "purpose": item.get("purpose", ""),
+                  "instructions": item.get("instructions", "")
+              }
+              for item in targets
+          ]
+          print("value=" + json.dumps({"include": include}))
+          PY
+
+  develop:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.matrix != '' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: ai-devteam-${{ matrix.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: automation/requirements.txt
+      - name: Check Docker availability
+        run: docker version
+      - name: Install OpenHands SDK
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r automation/requirements.txt
+      - name: Run issue triage and OpenHands in Docker sandbox
+        env:
+          TARGET_REPOSITORY: ${{ matrix.repository }}
+          REPOSITORY_PURPOSE: ${{ matrix.purpose }}
+          REPOSITORY_EXTRA_GUIDANCE: ${{ matrix.instructions }}
+          TASK_OVERRIDE: ${{ inputs.task }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENHANDS_MODEL: ${{ vars.OPENHANDS_MODEL }}
+          AI_DEVTEAM_GITHUB_TOKEN: ${{ secrets.AI_DEVTEAM_GITHUB_TOKEN }}
+          OPENHANDS_AGENT_SERVER_IMAGE: ghcr.io/openhands/agent-server:latest-python
+        run: |
+          set -euo pipefail
+          python automation/agents/run_agent.py \
+            --repository "$TARGET_REPOSITORY" \
+            --task "${TASK_OVERRIDE:-}" \
+            --patch-out "$RUNNER_TEMP/ai-devteam.patch" \
+            --summary-out "$RUNNER_TEMP/ai-devteam-summary.json"
+      - name: Publish changes as a review-only Pull Request
+        env:
+          TARGET_REPOSITORY: ${{ matrix.repository }}
+          AI_DEVTEAM_GITHUB_TOKEN: ${{ secrets.AI_DEVTEAM_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          PATCH="$RUNNER_TEMP/ai-devteam.patch"
+          SUMMARY="$RUNNER_TEMP/ai-devteam-summary.json"
+          if [[ ! -s "$PATCH" ]]; then
+            echo "No patch was produced; no Pull Request will be opened."
+            exit 0
+          fi
+          python automation/agents/publish_patch.py \
+            --repository "$TARGET_REPOSITORY" \
+            --patch "$PATCH" \
+            --summary "$SUMMARY"
+      - name: Upload agent report and patch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autonomous-run-${{ strategy.job-index }}-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/ai-devteam-summary.json
+            ${{ runner.temp }}/ai-devteam.patch
+          if-no-files-found: ignore
+          retention-days: 14

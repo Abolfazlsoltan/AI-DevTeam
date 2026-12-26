@@ -73,11 +73,37 @@ class GitHubApiClient {
         .followSslRedirects(true)
         .build()
 
+    suspend fun dispatchAutonomousRun(
+        token: String,
+        targetRepository: String,
+        task: String
+    ): Unit = withContext(Dispatchers.IO) {
+        val target = targetRepository.trim()
+        if (target.isNotBlank()) normalizeRepositoryName(target)
+        val inputs = JSONObject()
+            .put("target_repository", target)
+            .put("task", task.trim().take(3000))
+        val body = JSONObject().put("ref", "main").put("inputs", inputs)
+        val request = authorizedRequest(
+            token,
+            "$API_ROOT/repos/Abolfazlsoltan/AI-DevTeam/actions/workflows/autonomous-development.yml/dispatches"
+        ).post(body.toString().toRequestBody(JSON_MEDIA)).build()
+        http.newCall(request).execute().use { response ->
+            if (response.code != 204) {
+                val detail = response.body?.string().orEmpty().take(700)
+                throw IOException(
+                    "اجرای خودکار GitHub آغاز نشد (HTTP ${response.code}). " +
+                        detail.ifBlank { "مجوز Actions: write و دسترسی workflow را بررسی کن." }
+                )
+            }
+        }
+    }
+
     suspend fun beginDeviceAuthorization(clientId: String): GitHubDeviceAuthorization = withContext(Dispatchers.IO) {
         require(clientId.isNotBlank()) { "اتصال GitHub برای این نسخه فعال نشده است." }
         val body = FormBody.Builder()
             .add("client_id", clientId.trim())
-            .add("scope", "repo")
+            .add("scope", "repo workflow")
             .build()
         val request = Request.Builder()
             .url("https://github.com/login/device/code")

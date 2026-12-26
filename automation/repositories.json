@@ -1,0 +1,22 @@
+{
+  "repositories": [
+    {
+      "full_name": "Abolfazlsoltan/polyforge",
+      "enabled": true,
+      "purpose": "Interactive 3D geometry with manufacturable outputs: nets, STL with thickness, and physical fabrication features.",
+      "instructions": "Read README.md, CONTRIBUTING.md and AGENTS.md before selecting work. Follow the current Phase 1 roadmap. Check and claim one existing related open Issue before coding; if none exists, create and claim one focused Issue. Implement exactly one scoped unfinished task per run. Do not repeat the already completed Platonic-solids dataset task described by the owner as PR #2. Geometry logic belongs in src/core and rendering in src/viewer. Keep npm install && npm run dev viable. Update README roadmap checkboxes/status when appropriate. Do not merge."
+    },
+    {
+      "full_name": "Abolfazlsoltan/MarketPilot-Lab",
+      "enabled": true,
+      "purpose": "Crypto market analysis and portfolio application.",
+      "instructions": "Read the repository guidance before editing. Preserve the existing separation of paper trading and real trading. Never enable, initiate, or execute real-money orders; do not create code that bypasses explicit user confirmation for a live trade. Prefer correctness, testing, security, diagnostics, and read-only market-data integration. Keep this repository separate from NavaAI. Do not merge."
+    },
+    {
+      "full_name": "Abolfazlsoltan/AI",
+      "enabled": true,
+      "purpose": "NavaAI assistant application for Persian chat, model routing, cloud sync, and mobile/web clients.",
+      "instructions": "This repository is NavaAI, not AI-DevTeam. Keep it a distinct product and do not copy/merge its app UI into AI-DevTeam. Preserve Supabase Auth, RLS, Vault, per-user storage isolation, diagnostics privacy, and provider-key boundaries. Never expose or log provider credentials. Follow the repository's own README, workflows, and project-specific instructions. Do not merge."
+    }
+  ]
+}
