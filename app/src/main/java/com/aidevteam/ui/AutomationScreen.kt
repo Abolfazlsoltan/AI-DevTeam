@@ -110,7 +110,7 @@ fun AutomationScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)) { Metric("۳", "مخزن اولیه") }
-                        Box(Modifier.weight(1f)) { Metric("۳", "بازبین تخصصی") }
+                        Box(Modifier.weight(1f)) { Metric("۴", "نقش تخصصی") }
                         Box(Modifier.weight(1f)) { Metric("۱۲ ساعت", "چرخه بررسی") }
                     }
                 }
