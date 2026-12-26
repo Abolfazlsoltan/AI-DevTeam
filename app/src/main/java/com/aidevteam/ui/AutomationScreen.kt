@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,7 +51,8 @@ fun AutomationScreen(
     message: String,
     error: Boolean,
     onRun: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenActions: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -124,6 +126,30 @@ fun AutomationScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = targetRepository.isBlank(),
+                        onClick = { onTargetRepositoryChange("") },
+                        label = { Text("همه پروژه‌ها") }
+                    )
+                    FilterChip(
+                        selected = targetRepository == "Abolfazlsoltan/polyforge",
+                        onClick = { onTargetRepositoryChange("Abolfazlsoltan/polyforge") },
+                        label = { Text("PolyForge") }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = targetRepository == "Abolfazlsoltan/MarketPilot-Lab",
+                        onClick = { onTargetRepositoryChange("Abolfazlsoltan/MarketPilot-Lab") },
+                        label = { Text("MarketPilot") }
+                    )
+                    FilterChip(
+                        selected = targetRepository == "Abolfazlsoltan/AI",
+                        onClick = { onTargetRepositoryChange("Abolfazlsoltan/AI") },
+                        label = { Text("NavaAI") }
+                    )
+                }
                 OutlinedTextField(
                     value = targetRepository,
                     onValueChange = onTargetRepositoryChange,
@@ -184,6 +210,14 @@ fun AutomationScreen(
                 ToolRow(Icons.Default.FolderOpen, "مدیریت تغییرات", "ساخت branch و آماده‌سازی تغییرات قابل بازبینی")
                 ToolRow(Icons.Default.Security, "بازبینی و ایمنی", "رد مسیرهای محرمانه و جلوگیری از ادغام خودکار")
                 ToolRow(Icons.Default.Terminal, "محیط اجرای ایزوله", "اجرای فرمان‌ها داخل کانتینر Docker، نه روی گوشی")
+                OutlinedButton(
+                    onClick = onOpenActions,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Terminal, contentDescription = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("مشاهده اجراها و گزارش‌ها در GitHub")
+                }
             }
         }
         item {

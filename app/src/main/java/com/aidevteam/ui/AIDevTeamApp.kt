@@ -1334,7 +1334,15 @@ fun AIDevTeamApp() {
                     message = automationMessage,
                     error = automationError,
                     onRun = ::runAutonomousDevelopment,
-                    onOpenSettings = { activeTab = AppTab.SETTINGS }
+                    onOpenSettings = { activeTab = AppTab.SETTINGS },
+                    onOpenActions = {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/Abolfazlsoltan/AI-DevTeam/actions/workflows/autonomous-development.yml")
+                            )
+                        )
+                    }
                 )
                 AppTab.SETTINGS -> SettingsScreen(
                     appUpdateInfo = appUpdateInfo,
