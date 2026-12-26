@@ -11,6 +11,7 @@ import re
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,6 +70,69 @@ def api_request(url: str, token: str, method: str = "GET", payload: dict[str, An
         raise RuntimeError(f"GitHub API {method} failed (HTTP {error.code}): {detail}") from error
 
 
+
+IN_PROGRESS_LABEL = "ai-devteam-in-progress"
+PR_OPEN_LABEL = "ai-devteam-pr-open"
+NEEDS_HUMAN_LABEL = "ai-devteam-needs-human"
+
+
+def ensure_label(repo: str, token: str, name: str, color: str, description: str) -> None:
+    labels = api_request(f"{API_ROOT}/repos/{repo}/labels?per_page=100", token)
+    if any(item.get("name") == name for item in labels):
+        return
+    try:
+        api_request(
+            f"{API_ROOT}/repos/{repo}/labels",
+            token,
+            "POST",
+            {"name": name, "color": color, "description": description[:100]},
+        )
+    except RuntimeError as error:
+        if "already_exists" not in str(error) and "422" not in str(error):
+            raise
+
+
+def change_issue_status(
+    repo: str,
+    token: str,
+    issue_number: int,
+    status: str,
+    comment: str,
+) -> None:
+    definitions = {
+        IN_PROGRESS_LABEL: ("1D76DB", "An AI DevTeam agent currently owns this issue."),
+        PR_OPEN_LABEL: ("0E8A16", "A reviewable AI DevTeam pull request is open for this issue."),
+        NEEDS_HUMAN_LABEL: ("D93F0B", "An AI DevTeam run needs human review or a retry decision."),
+    }
+    for old_status in definitions:
+        if old_status == status:
+            continue
+        label_url = (
+            f"{API_ROOT}/repos/{repo}/issues/{issue_number}/labels/"
+            f"{urllib.parse.quote(old_status, safe='')}"
+        )
+        try:
+            api_request(label_url, token, "DELETE")
+        except RuntimeError as error:
+            if "404" not in str(error) and "Not Found" not in str(error):
+                raise
+    color, description = definitions[status]
+    ensure_label(repo, token, status, color, description)
+    api_request(
+        f"{API_ROOT}/repos/{repo}/issues/{issue_number}/labels",
+        token,
+        "POST",
+        {"labels": [status]},
+    )
+    if comment.strip():
+        api_request(
+            f"{API_ROOT}/repos/{repo}/issues/{issue_number}/comments",
+            token,
+            "POST",
+            {"body": comment.strip()[:5000]},
+        )
+
+
 def validate_patch(patch: str) -> None:
     if not patch.strip():
         raise RuntimeError("The sandbox produced no code changes.")
@@ -105,15 +169,37 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise SystemExit("Repository must use owner/name format.")
 
-    patch = Path(args.patch).read_text(encoding="utf-8", errors="strict")
+    patch_path = Path(args.patch)
+    patch = patch_path.read_text(encoding="utf-8", errors="strict") if patch_path.is_file() else ""
     summary = json.loads(Path(args.summary).read_text(encoding="utf-8"))
-    validate_patch(patch)
     if summary.get("repository") != repo:
         raise RuntimeError("Patch repository does not match the selected target.")
+    issue_number = int(summary.get("issue_number", 0))
+    if issue_number <= 0:
+        raise RuntimeError("Agent summary does not contain a valid claimed issue number.")
 
+    if not patch.strip():
+        report = str(summary.get("report", "")).strip()
+        change_issue_status(
+            repo,
+            token,
+            issue_number,
+            NEEDS_HUMAN_LABEL,
+            "## AI DevTeam run needs attention\n\n"
+            "The agent completed without a publishable code patch. The issue is marked "
+            "ai-devteam-needs-human so later scheduled runs do not repeat the same task.\n\n"
+            + (
+                report[:3500]
+                if report
+                else "Review the GitHub Actions run log, refine the issue, or remove the status label to retry."
+            ),
+        )
+        print(f"No patch for {repo} issue #{issue_number}; marked needs human review.")
+        return 0
+
+    validate_patch(patch)
     repository_info = api_request(f"{API_ROOT}/repos/{repo}", token)
     base_branch = str(repository_info.get("default_branch") or summary.get("default_branch") or "main")
-    issue_number = int(summary.get("issue_number", 0))
     issue_title = str(summary.get("issue_title") or "Autonomous engineering update")[:85]
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     branch = f"ai-devteam/issue-{issue_number}-{timestamp}"
@@ -154,7 +240,8 @@ def main() -> int:
         + (f"Original issue: {issue_url}\n\n" if issue_url else "")
         + "## Agent report\n\n"
         + (report[:9000] if report else "The agent produced a code patch. Review the diff and run repository CI.")
-        + "\n\nThis Pull Request is for human review. It has not been merged automatically."
+        + f"\n\nCloses #{issue_number} when this PR is merged.\n\n"
+        + "This Pull Request is for human review. It has not been merged automatically."
     )
     pull = api_request(
         f"{API_ROOT}/repos/{repo}/pulls",
@@ -167,6 +254,15 @@ def main() -> int:
             "body": body,
             "maintainer_can_modify": True,
         },
+    )
+    change_issue_status(
+        repo,
+        token,
+        issue_number,
+        PR_OPEN_LABEL,
+        f"AI DevTeam opened review PR #{pull['number']}: {pull['html_url']}\n\n"
+        "The issue will close automatically when the PR is merged. The next scheduled run "
+        "will skip this issue and select another available task.",
     )
     print(f"Created PR #{pull['number']}: {pull['html_url']}")
     return 0

@@ -2,7 +2,7 @@ import io
 import tarfile
 import unittest
 
-from automation.agents.run_agent import redact_text, sanitize_repository_archive
+from automation.agents.run_agent import issue_is_blocked_by_automation, redact_text, sanitize_repository_archive
 from automation.agents.publish_patch import validate_patch
 
 
@@ -15,6 +15,16 @@ def make_archive(entries):
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
     return output.getvalue()
+
+
+class AutomationIssueStateTests(unittest.TestCase):
+    def test_completed_or_blocked_issue_is_not_selected_again(self):
+        for label in ("ai-devteam-in-progress", "ai-devteam-pr-open", "ai-devteam-needs-human"):
+            self.assertTrue(issue_is_blocked_by_automation([{"name": label}]))
+
+    def test_normal_issue_remains_available(self):
+        self.assertFalse(issue_is_blocked_by_automation([{"name": "bug"}]))
+        self.assertFalse(issue_is_blocked_by_automation([]))
 
 
 class SnapshotSecurityTests(unittest.TestCase):

@@ -60,8 +60,10 @@ The app's GitHub Device Flow token is separate from this Actions Secret. The And
 - Blank repository input means all enabled repositories. A specific input must already exist and be enabled in `automation/repositories.json`.
 - A non-empty task override is recorded as a new Issue before the agent starts.
 - The agent handles exactly one Issue per repository per run.
+- Issue status labels prevent duplicate work: `ai-devteam-in-progress`, `ai-devteam-pr-open`, and `ai-devteam-needs-human`.
 - Each agent run uses an ephemeral Docker sandbox. The runner is removed after completion.
-- A Pull Request is created for human review; no automatic merge is performed.
+- A Pull Request is created for human review; it contains `Closes #issue` so merging it closes the Issue and allows a later scheduled run to select the next task. No automatic merge is performed.
+- Runs that produce no patch or fail are marked `ai-devteam-needs-human` and skipped by later runs. After resolving the blocker, remove that label to let the agent retry.
 
 This is scheduled automation, not an always-on or unlimited service. GitHub-hosted runner quotas and OpenRouter model limits still apply. GitHub may delay scheduled workflows during high load. Private repository archives are downloaded on the host runner with the Actions Secret, filtered for sensitive paths and common credential patterns, then uploaded into the sandbox; the token itself is never transferred to the sandbox. Files matching the sensitive path/content filters are omitted from the agent's source snapshot.
 

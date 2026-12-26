@@ -108,14 +108,32 @@ jobs:
           set -euo pipefail
           PATCH="$RUNNER_TEMP/ai-devteam.patch"
           SUMMARY="$RUNNER_TEMP/ai-devteam-summary.json"
-          if [[ ! -s "$PATCH" ]]; then
-            echo "No patch was produced; no Pull Request will be opened."
+          if [[ ! -s "$SUMMARY" ]]; then
+            echo "No issue summary was produced; no issue was claimed for this run."
             exit 0
+          fi
+          if [[ ! -f "$PATCH" ]]; then
+            : > "$PATCH"
           fi
           python automation/agents/publish_patch.py \
             --repository "$TARGET_REPOSITORY" \
             --patch "$PATCH" \
             --summary "$SUMMARY"
+      - name: Mark failed issue for human follow-up
+        if: failure()
+        env:
+          TARGET_REPOSITORY: \${{ matrix.repository }}
+          AI_DEVTEAM_GITHUB_TOKEN: \${{ secrets.AI_DEVTEAM_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SUMMARY="$RUNNER_TEMP/ai-devteam-summary.json"
+          if [[ -s "$SUMMARY" ]]; then
+            python automation/agents/mark_run_failure.py \
+              --repository "$TARGET_REPOSITORY" \
+              --summary "$SUMMARY"
+          else
+            echo "No claimed issue was recorded; nothing to mark for human review."
+          fi
       - name: Upload agent report and patch
         if: always()
         uses: actions/upload-artifact@v4

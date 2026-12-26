@@ -45,7 +45,7 @@ jobs:
 
       - name: Validate autonomous runner sources and configuration
         run: |
-          python -m py_compile automation/agents/run_agent.py automation/agents/publish_patch.py
+          python -m py_compile automation/agents/run_agent.py automation/agents/publish_patch.py automation/agents/mark_run_failure.py automation/agents/validate_runtime.py automation/agents/tests/test_security_filter.py
           python -m json.tool automation/repositories.json > /dev/null
           ruby -e "require 'yaml'; YAML.load_file('.github/workflows/autonomous-development.yml')"
       - name: Set up JDK 17
