@@ -572,6 +572,13 @@ fun AIDevTeamApp() {
         modelsLoading = true
         modelError = ""
         val routerToken = openRouterToken
+        val validSelection = selectedModels.filter { id ->
+            ModelRoutingPolicy.isOpenRouterModel(id) || ModelRoutingPolicy.isLocalModel(id)
+        }.toSet()
+        if (validSelection != selectedModels) {
+            selectedModels = validSelection
+            preferences.edit().putStringSet("selected_models", validSelection).apply()
+        }
         models = if (routerToken.isNullOrBlank()) {
             emptyList()
         } else {
