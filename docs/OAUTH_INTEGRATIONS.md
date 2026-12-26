@@ -1,35 +1,37 @@
-# اتصال افزونه‌ها
+# راهنمای اتصال سرویس‌ها
 
-اتصال سرویس‌ها در خود برنامه از OAuth Device Flow استفاده می‌کند. کاربر فقط روی «اتصال» می‌زند، مجوز را در وب‌سایت رسمی تأیید می‌کند و برنامه توکن را دریافت و در Android Keystore رمزگذاری می‌کند. هیچ‌کس لازم نیست Personal Access Token یا API Key را داخل برنامه کپی کند.
+AI DevTeam برای حساب GitHub از OAuth Device Flow استفاده می‌کند. اتصال مدل به OpenRouter با کلید API اختصاصی انجام می‌شود؛ کلید فقط در فضای امن دستگاه رمزگذاری می‌شود یا به‌عنوان Secret در GitHub Actions قرار می‌گیرد.
 
-## پیکربندی یک‌باره برای سازنده برنامه
+## پیکربندی GitHub OAuth برای APK
 
-شناسه‌های OAuth محرمانه نیستند، اما باید متعلق به اپلیکیشن AI DevTeam باشند. آن‌ها را در مخزن GitHub از مسیر **Settings → Secrets and variables → Actions → Variables** با این نام‌ها اضافه کنید:
+1. در [Developer Settings](https://github.com/settings/developers) یک OAuth App برای AI DevTeam بساز.
+2. Device Flow را در تنظیمات همان اپ فعال کن.
+3. مقدار Client ID را در مخزن از مسیر **Settings → Secrets and variables → Actions → Variables** با نام `GH_OAUTH_CLIENT_ID` ثبت کن.
+4. Workflow اندروید این مقدار را هنگام ساخت APK به BuildConfig تزریق می‌کند؛ Client Secret و توکن کاربر هرگز داخل APK یا مخزن قرار نمی‌گیرند.
+5. برنامه scope `repo` را درخواست می‌کند. طبق مستندات GitHub همین scope برای اجرای Workflow با OAuth App کافی است؛ scope اضافی `workflow` درخواست نمی‌شود.
 
-- `HUGGINGFACE_OAUTH_CLIENT_ID`
-- `GH_OAUTH_CLIENT_ID`
+پس از ارتقای برنامه، اتصال قبلی GitHub را قطع و دوباره برقرار کن تا مجوز `workflow` هم صادر شود.
 
-Workflow این دو مقدار را هنگام ساخت APK به BuildConfig تزریق می‌کند. هیچ Client Secret یا توکن کاربر نباید در APK یا کد منبع قرار بگیرد.
+## OpenRouter در اپلیکیشن
 
-### Hugging Face
+1. در [صفحه کلیدهای OpenRouter](https://openrouter.ai/keys) یک API Key بساز.
+2. در برنامه به «افزونه‌ها و تنظیمات» برو و کلید را در بخش OpenRouter ثبت کن.
+3. کلید با AES-GCM و Android Keystore فقط روی دستگاه رمزگذاری و ذخیره می‌شود.
+4. کتابخانه مدل‌ها فقط مدل‌های رایگان `:free` و مسیریاب خودکار `openrouter/free` را نمایش می‌دهد. سهمیه و توانایی ابزارخوانی مدل‌ها تضمین دائمی ندارد.
 
-1. در [تنظیمات OAuth Hugging Face](https://huggingface.co/settings/applications) یک OAuth App عمومی بسازید.
-2. اپ را بدون Client Secret تنظیم کنید.
-3. شناسه Client ID را در متغیر `HUGGINGFACE_OAUTH_CLIENT_ID` قرار دهید.
-4. برنامه از Device Flow با scopeهای `openid profile inference-api` استفاده می‌کند.
+## OpenRouter برای عامل‌های خودکار GitHub
 
-### GitHub
+در مخزن AI-DevTeam از مسیر **Settings → Secrets and variables → Actions** این موارد را تنظیم کن:
 
-1. در [Developer Settings](https://github.com/settings/developers) یک OAuth App برای AI DevTeam بسازید.
-2. Device Flow را در تنظیمات همان اپ فعال کنید.
-3. Client ID را در متغیر `GH_OAUTH_CLIENT_ID` قرار دهید.
-4. برنامه هنگام اتصال scope `repo` درخواست می‌کند تا بتواند در مخزن انتخاب‌شده شاخه و Pull Request بسازد و وضعیت CI را بخواند.
+- Secret به نام `OPENROUTER_API_KEY`: کلید اجرای مدل در Workflow.
+- Secret به نام `AI_DEVTEAM_GITHUB_TOKEN`: Fine-grained token با دسترسی محدود به مخزن‌های مقصد و مجوز Contents، Issues و Pull requests.
+- Variable به نام `OPENHANDS_MODEL`: شناسه مدل ابزارپذیر با قالب `openrouter/provider/model-id`.
 
-بعد از ثبت متغیرها، یک commit جدید روی `main` بزنید یا workflow را اجرا کنید تا APK بعدی با شناسه‌های OAuth ساخته شود.
+این سه مورد برای GitHub Actions هستند و داخل برنامه اندروید قرار نمی‌گیرند.
 
-## رفتار برنامه
+## امنیت
 
-- توکن‌های دریافتی در فضای خصوصی برنامه و با Android Keystore رمزگذاری می‌شوند.
-- Hugging Face فقط برای مدل‌های آنلاین لازم است.
-- GitHub فقط زمانی استفاده می‌شود که کاربر انتشار/بررسی مخزن را از فضای کار شروع کند.
-- تأیید نصب نسخه جدید همچنان از طریق نصب‌کننده رسمی Android انجام می‌شود.
+- توکن GitHub در Android Keystore رمزگذاری می‌شود.
+- کلید OpenRouter در Android Keystore رمزگذاری می‌شود.
+- کلیدهای Actions فقط در GitHub Secrets می‌مانند.
+- فایل‌های محرمانه پروژه به مدل یا sandbox ارسال نمی‌شوند مگر آنکه خود پروژه آن‌ها را به‌عنوان ورودی غیرمحرمانه و صریحاً انتخاب کرده باشد.

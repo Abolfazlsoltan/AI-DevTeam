@@ -1,6 +1,5 @@
 package com.aidevteam.domain
 
-import com.aidevteam.data.HuggingFaceClient
 import com.aidevteam.data.OpenRouterClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -12,17 +11,14 @@ import org.json.JSONObject
 import com.aidevteam.offline.LocalModelRuntime
 
 class AgentOrchestrator(
-    client: HuggingFaceClient,
     private val localRuntime: LocalModelRuntime? = null,
     private val gateway: ModelProviderGateway = ModelProviderGateway(
-        huggingFace = client,
         openRouter = OpenRouterClient(),
         localRuntime = localRuntime
     )
 ) {
     suspend fun runProject(
         request: String,
-        token: String,
         modelPool: List<String>,
         parallelism: Int,
         openRouterToken: String = "",
@@ -75,7 +71,6 @@ class AgentOrchestrator(
         val planningResult: Result<ModelCompletion> = try {
             Result.success(
                 complete(
-                    token = token,
                     openRouterToken = openRouterToken,
                     preferredModel = managerModel,
                     modelPool = modelPool,
@@ -163,8 +158,7 @@ class AgentOrchestrator(
                                 ?.takeIf { it.isNotBlank() } ?: role.systemPrompt
 
                             val completion = complete(
-                                token = token,
-                                openRouterToken = openRouterToken,
+                                            openRouterToken = openRouterToken,
                                 preferredModel = model,
                                 modelPool = modelPool,
                                 systemPrompt = systemPrompt,
@@ -233,7 +227,6 @@ class AgentOrchestrator(
 
         val finalReport = try {
             complete(
-                token = token,
                 openRouterToken = openRouterToken,
                 preferredModel = managerModel,
                 modelPool = modelPool,
@@ -265,7 +258,6 @@ class AgentOrchestrator(
 
 
     private suspend fun complete(
-        token: String,
         openRouterToken: String,
         preferredModel: String,
         modelPool: List<String>,
@@ -275,7 +267,6 @@ class AgentOrchestrator(
     ): ModelCompletion = gateway.complete(
         preferredModel = preferredModel,
         candidates = modelPool,
-        huggingFaceToken = token,
         openRouterToken = openRouterToken,
         systemPrompt = systemPrompt,
         userPrompt = userPrompt,

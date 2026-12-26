@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.text.TextStyle
 import java.util.UUID
+import java.security.KeyStore
 import com.aidevteam.github.GitHubDeviceAuthorization
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
@@ -106,13 +107,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aidevteam.data.AgentPromptStore
-import com.aidevteam.data.DeviceAuthorization
-import com.aidevteam.data.HuggingFaceClient
 import com.aidevteam.data.OpenRouterClient
 import com.aidevteam.data.SecureOpenRouterTokenStore
-import com.aidevteam.data.HuggingFaceModel
-import com.aidevteam.data.HuggingFaceUser
-import com.aidevteam.data.SecureTokenStore
+import com.aidevteam.data.ModelOption
 import com.aidevteam.data.SecureGitHubTokenStore
 import com.aidevteam.github.GitHubApiClient
 import com.aidevteam.github.GitHubUser
@@ -154,7 +151,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class AppTab {
-    CHAT, WORKSPACE, TEAM, MODELS, SETTINGS
+    CHAT, WORKSPACE, TEAM, MODELS, AUTOMATION, SETTINGS
 }
 
 internal data class ChatMessage(
@@ -259,7 +256,6 @@ internal fun saveChatConversations(
 fun AIDevTeamApp() {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE) }
-    val tokenStore = remember { SecureTokenStore(context) }
     val openRouterTokenStore = remember { SecureOpenRouterTokenStore(context) }
     val openRouterClient = remember { OpenRouterClient() }
     val gitHubTokenStore = remember { SecureGitHubTokenStore(context) }
@@ -268,13 +264,29 @@ fun AIDevTeamApp() {
     val workspaceStore = remember { WorkspaceStore(context) }
     val localRuntime = remember { LocalModelRuntimeHolder.get(context) }
     val localDownloader = remember { LocalModelDownloader(context) }
-    val client = remember { HuggingFaceClient() }
     val scope = rememberCoroutineScope()
     val appUpdateManager = remember(context) { AppUpdateManager(context) }
     var appUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var appUpdateStatus by remember { mutableStateOf("") }
     var appUpdateBusy by remember { mutableStateOf(false) }
     var appUpdateDownloaded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val legacyCredentials = context.getSharedPreferences("secure_credentials", Context.MODE_PRIVATE)
+        if (!preferences.getBoolean("legacy_hf_credentials_removed", false)) {
+            legacyCredentials.edit()
+                .remove("hf_token_cipher")
+                .remove("hf_token_iv")
+                .apply()
+            runCatching {
+                KeyStore.getInstance("AndroidKeyStore").apply {
+                    load(null)
+                    if (containsAlias("ai-devteam-hf-token")) deleteEntry("ai-devteam-hf-token")
+                }
+            }
+            preferences.edit().putBoolean("legacy_hf_credentials_removed", true).apply()
+        }
+    }
+
 
     fun checkForAppUpdate() {
         if (appUpdateBusy) return
@@ -434,12 +446,10 @@ fun AIDevTeamApp() {
                 }
             }
     }
-    var token by remember { mutableStateOf(tokenStore.read()) }
     var openRouterToken by remember { mutableStateOf(openRouterTokenStore.read()) }
     var openRouterKeyDraft by rememberSaveable { mutableStateOf("") }
     var openRouterMessage by remember { mutableStateOf("") }
     var openRouterError by remember { mutableStateOf(false) }
-    var hfUser by remember { mutableStateOf<HuggingFaceUser?>(null) }
     var gitHubToken by remember { mutableStateOf(gitHubTokenStore.read()) }
     var gitHubUser by remember { mutableStateOf<GitHubUser?>(null) }
     var gitHubRepository by rememberSaveable {
@@ -448,15 +458,16 @@ fun AIDevTeamApp() {
     var gitHubMessage by remember { mutableStateOf("") }
     var gitHubError by remember { mutableStateOf(false) }
     var gitHubLoading by remember { mutableStateOf(false) }
+    var automationRepository by rememberSaveable { mutableStateOf(preferences.getString("automation_repository", "") ?: "") }
+    var automationTask by rememberSaveable { mutableStateOf("") }
+    var automationBusy by remember { mutableStateOf(false) }
+    var automationMessage by remember { mutableStateOf("") }
+    var automationError by remember { mutableStateOf(false) }
     var remotePublishing by remember { mutableStateOf(false) }
     var remotePublication by remember { mutableStateOf<GitHubPublication?>(null) }
     var remoteCheckResult by remember { mutableStateOf<GitHubCheckResult?>(null) }
-    var authMessage by remember { mutableStateOf("") }
-    var authError by remember { mutableStateOf(false) }
-    var authLoading by remember { mutableStateOf(false) }
-    var deviceAuthorization by remember { mutableStateOf<DeviceAuthorization?>(null) }
     var gitHubDeviceAuthorization by remember { mutableStateOf<GitHubDeviceAuthorization?>(null) }
-    var models by remember { mutableStateOf<List<HuggingFaceModel>>(emptyList()) }
+    var models by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
     var selectedModels by remember {
         mutableStateOf(preferences.getStringSet("selected_models", emptySet())?.toSet() ?: emptySet())
     }
@@ -557,42 +568,35 @@ fun AIDevTeamApp() {
         }
     }
 
-    LaunchedEffect(token, openRouterToken) {
+    LaunchedEffect(openRouterToken) {
         modelsLoading = true
         modelError = ""
-        val combined = mutableListOf<HuggingFaceModel>()
-        val errors = mutableListOf<String>()
-
-        val hfToken = token
-        if (!hfToken.isNullOrBlank()) {
-            try {
-                hfUser = client.getCurrentUser(hfToken)
-                combined += client.listChatModels(hfToken)
-            } catch (error: Exception) {
-                hfUser = null
-                errors += "Hugging Face: ${error.message ?: "اتصال برقرار نشد."}"
-            }
-        } else {
-            hfUser = null
-        }
-
         val routerToken = openRouterToken
-        if (!routerToken.isNullOrBlank()) {
+        val validSelection = selectedModels.filter { id ->
+            ModelRoutingPolicy.isOpenRouterModel(id) || ModelRoutingPolicy.isLocalModel(id)
+        }.toSet()
+        if (validSelection != selectedModels) {
+            selectedModels = validSelection
+            preferences.edit().putStringSet("selected_models", validSelection).apply()
+        }
+        models = if (routerToken.isNullOrBlank()) {
+            emptyList()
+        } else {
             try {
-                combined += openRouterClient.listFreeModels(routerToken)
-                openRouterMessage = "OpenRouter متصل است؛ فقط مدل‌های رایگان نمایش داده می‌شوند."
-                openRouterError = false
+                openRouterClient.listFreeModels(routerToken).also {
+                    openRouterMessage = "OpenRouter متصل است؛ فقط مدل‌های رایگان قابل انتخاب‌اند."
+                    openRouterError = false
+                }
             } catch (error: Exception) {
-                errors += "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                modelError = "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                emptyList()
             }
         }
-
-        models = combined.distinctBy { it.id }
         val hasConfiguredSelectedModel = selectedModels.any { id ->
             when {
                 ModelRoutingPolicy.isLocalModel(id) -> LocalModelCatalog.isInstalled(context)
                 ModelRoutingPolicy.isOpenRouterModel(id) -> !routerToken.isNullOrBlank()
-                else -> !hfToken.isNullOrBlank()
+                else -> false
             }
         }
         if (!hasConfiguredSelectedModel && !routerToken.isNullOrBlank() &&
@@ -604,48 +608,12 @@ fun AIDevTeamApp() {
             selectedModels = setOf(models.first().id)
             preferences.edit().putStringSet("selected_models", selectedModels).apply()
         }
-
-        modelError = errors.joinToString("\n")
         modelsLoading = false
     }
 
     fun persistSelectedModels(updated: Set<String>) {
         selectedModels = updated
         preferences.edit().putStringSet("selected_models", updated).apply()
-    }
-
-    fun startDeviceLogin() {
-        val oauthClientId = com.aidevteam.BuildConfig.HUGGINGFACE_OAUTH_CLIENT_ID
-        if (oauthClientId.isBlank()) {
-            authMessage = "اتصال Hugging Face هنوز برای این نسخه فعال نشده است."
-            authError = true
-            return
-        }
-        scope.launch {
-            authLoading = true
-            authMessage = "در حال اتصال به Hugging Face..."
-            authError = false
-            deviceAuthorization = null
-            try {
-                val authorization = client.beginDeviceAuthorization(oauthClientId)
-                deviceAuthorization = authorization
-                authMessage = "در صفحه Hugging Face دسترسی را تأیید کن."
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authorization.verificationUri)))
-                val accessToken = client.waitForDeviceToken(oauthClientId, authorization)
-                val user = client.getCurrentUser(accessToken)
-                tokenStore.save(accessToken)
-                token = accessToken
-                hfUser = user
-                deviceAuthorization = null
-                authMessage = "متصل شد."
-            } catch (error: Exception) {
-                deviceAuthorization = null
-                authMessage = error.message ?: "اتصال انجام نشد."
-                authError = true
-            } finally {
-                authLoading = false
-            }
-        }
     }
 
     fun saveOpenRouterKey() {
@@ -680,27 +648,45 @@ fun AIDevTeamApp() {
         scope.launch {
             modelsLoading = true
             modelError = ""
-            val combined = mutableListOf<HuggingFaceModel>()
-            val errors = mutableListOf<String>()
-            val hfToken = token
-            if (!hfToken.isNullOrBlank()) {
-                try {
-                    combined += client.listChatModels(hfToken)
-                } catch (error: Exception) {
-                    errors += "Hugging Face: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
-                }
-            }
             val routerToken = openRouterToken
-            if (!routerToken.isNullOrBlank()) {
-                try {
-                    combined += openRouterClient.listFreeModels(routerToken)
-                } catch (error: Exception) {
-                    errors += "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
-                }
+            models = if (routerToken.isNullOrBlank()) emptyList() else try {
+                openRouterClient.listFreeModels(routerToken)
+            } catch (error: Exception) {
+                modelError = "OpenRouter: ${error.message ?: "دریافت مدل‌ها ناموفق بود."}"
+                emptyList()
             }
-            models = combined.distinctBy { it.id }
-            modelError = errors.joinToString("\n")
             modelsLoading = false
+        }
+    }
+
+    fun runAutonomousDevelopment() {
+        val activeToken = gitHubToken
+        if (activeToken.isNullOrBlank() || gitHubUser == null) {
+            automationMessage = "ابتدا GitHub را در تنظیمات متصل کنید."
+            automationError = true
+            activeTab = AppTab.SETTINGS
+            return
+        }
+        val target = automationRepository.trim()
+        if (target.isNotBlank() && !target.matches(Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))) {
+            automationMessage = "نام مخزن باید به شکل owner/repository باشد."
+            automationError = true
+            return
+        }
+        scope.launch {
+            automationBusy = true
+            automationMessage = "در حال ارسال فرمان به GitHub Actions..."
+            automationError = false
+            try {
+                gitHubClient.dispatchAutonomousRun(activeToken, target, automationTask.trim())
+                automationMessage = if (target.isBlank()) "اجرای تیم برای همه مخزن‌های فعال ثبت شد."
+                    else "درخواست برای $target در GitHub Actions ثبت شد."
+            } catch (error: Exception) {
+                automationMessage = error.message ?: "ارسال فرمان خودکارسازی ناموفق بود."
+                automationError = true
+            } finally {
+                automationBusy = false
+            }
         }
     }
 
@@ -973,7 +959,7 @@ fun AIDevTeamApp() {
                 ModelRoutingPolicy.isLocalModel(id) -> localModelInstalled
                 ModelRoutingPolicy.isOpenRouterModel(id) ->
                     !apiKey.isBlank() && ModelRoutingPolicy.openRouterModelId(id) != null
-                else -> !token.isNullOrBlank()
+                else -> false
             }
         }
         if (modelPool.isEmpty()) {
@@ -989,9 +975,8 @@ fun AIDevTeamApp() {
             workspacePendingBatch = null
             progress.clear()
             try {
-                val specialistReport = AgentOrchestrator(client, localRuntime).runProject(
+                val specialistReport = AgentOrchestrator(localRuntime = localRuntime).runProject(
                     request = request,
-                    token = token.orEmpty(),
                     modelPool = modelPool,
                     parallelism = parallelism.toInt().coerceIn(1, 10),
                     openRouterToken = apiKey,
@@ -1009,10 +994,9 @@ fun AIDevTeamApp() {
                 ).finalReport
 
                 val primaryModel = modelPool.first()
-                val result = WorkspaceBuildService(client, workspaceStore).proposeChanges(
+                val result = WorkspaceBuildService(store = workspaceStore, localRuntime = localRuntime).proposeChanges(
                     projectId = project.id,
                     request = request,
-                    token = token.orEmpty(),
                     modelId = primaryModel,
                     openRouterToken = apiKey,
                     modelPool = modelPool,
@@ -1189,6 +1173,11 @@ fun AIDevTeamApp() {
                             onClick = { menuExpanded = false; activeTab = AppTab.TEAM }
                         )
                         DropdownMenuItem(
+                            text = { Text("توسعه خودکار") },
+                            leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                            onClick = { menuExpanded = false; activeTab = AppTab.AUTOMATION }
+                        )
+                        DropdownMenuItem(
                             text = { Text("کتابخانه مدل‌ها") },
                             leadingIcon = { Icon(Icons.Default.ModelTraining, contentDescription = null) },
                             onClick = { menuExpanded = false; activeTab = AppTab.MODELS }
@@ -1208,6 +1197,7 @@ fun AIDevTeamApp() {
                             AppTab.WORKSPACE -> "فضای کار"
                             AppTab.TEAM -> "متخصصان"
                             AppTab.MODELS -> "مدل‌ها"
+                            AppTab.AUTOMATION -> "توسعه خودکار"
                             AppTab.SETTINGS -> "افزونه‌ها و تنظیمات"
                         },
                         fontSize = 17.sp,
@@ -1249,7 +1239,7 @@ fun AIDevTeamApp() {
                         when {
                             ModelRoutingPolicy.isLocalModel(id) -> localModelInstalled
                             ModelRoutingPolicy.isOpenRouterModel(id) -> !openRouterToken.isNullOrBlank()
-                            else -> !token.isNullOrBlank()
+                            else -> false
                         }
                     },
                     isBuilding = workspaceBuildRunning,
@@ -1298,7 +1288,7 @@ fun AIDevTeamApp() {
                     onAddManualModel = {
                         val id = manualModelId.trim()
                         if (id.isNotBlank()) {
-                            models = (models + HuggingFaceModel(id)).distinctBy { it.id }
+                            models = (models + ModelOption(id)).distinctBy { it.id }
                             if (selectedModels.size < 10 || id in selectedModels) persistSelectedModels(selectedModels + id)
                             manualModelId = ""
                         }
@@ -1311,7 +1301,7 @@ fun AIDevTeamApp() {
                     loading = modelsLoading,
                     error = modelError,
                     onRefresh = ::refreshModels,
-                    isConnected = token != null || openRouterToken != null,
+                    isConnected = openRouterToken != null,
                     localModelInstalled = localModelInstalled,
                     localModelDownloading = localModelDownloading,
                     localModelProgress = localModelProgress?.fraction ?: 0f,
@@ -1331,26 +1321,35 @@ fun AIDevTeamApp() {
                         preferences.edit().putStringSet("selected_models", updated).apply()
                     }
                 )
+                AppTab.AUTOMATION -> AutomationScreen(
+                    gitHubConnected = gitHubUser != null && !gitHubToken.isNullOrBlank(),
+                    targetRepository = automationRepository,
+                    onTargetRepositoryChange = {
+                        automationRepository = it
+                        preferences.edit().putString("automation_repository", it).apply()
+                    },
+                    task = automationTask,
+                    onTaskChange = { automationTask = it },
+                    busy = automationBusy,
+                    message = automationMessage,
+                    error = automationError,
+                    onRun = ::runAutonomousDevelopment,
+                    onOpenSettings = { activeTab = AppTab.SETTINGS },
+                    onOpenActions = {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/Abolfazlsoltan/AI-DevTeam/actions/workflows/autonomous-development.yml")
+                            )
+                        )
+                    }
+                )
                 AppTab.SETTINGS -> SettingsScreen(
                     appUpdateInfo = appUpdateInfo,
                     appUpdateStatus = appUpdateStatus,
                     appUpdateBusy = appUpdateBusy,
                     onCheckForAppUpdate = ::checkForAppUpdate,
                     onInstallAppUpdate = ::installAppUpdate,
-                    username = hfUser?.username,
-                    authMessage = authMessage,
-                    authError = authError,
-                    authLoading = authLoading,
-                    deviceAuthorization = deviceAuthorization,
-                    onStartOAuth = ::startDeviceLogin,
-                    onDisconnect = {
-                        tokenStore.clear()
-                        token = null
-                        hfUser = null
-                        deviceAuthorization = null
-                        authMessage = ""
-                        authError = false
-                    },
                     openRouterConnected = openRouterToken != null,
                     openRouterKeyDraft = openRouterKeyDraft,
                     onOpenRouterKeyDraftChange = { openRouterKeyDraft = it },
@@ -1734,14 +1733,14 @@ private fun TeamScreen(
 
 @Composable
 private fun ModelsScreen(
-    models: List<HuggingFaceModel>,
+    models: List<ModelOption>,
     selectedModels: Set<String>,
     query: String,
     onQueryChange: (String) -> Unit,
     manualModelId: String,
     onManualModelChange: (String) -> Unit,
     onAddManualModel: () -> Unit,
-    onToggle: (HuggingFaceModel) -> Unit,
+    onToggle: (ModelOption) -> Unit,
     loading: Boolean,
     error: String,
     onRefresh: () -> Unit,
@@ -1760,7 +1759,7 @@ private fun ModelsScreen(
     val availableModels = buildList {
         addAll(models)
         if (localModelInstalled) {
-            add(HuggingFaceModel(id = LocalModelCatalog.MODEL_ID, provider = "محلی · LiteRT-LM"))
+            add(ModelOption(id = LocalModelCatalog.MODEL_ID, provider = "محلی · LiteRT-LM"))
         }
     }
     val filtered = availableModels.filter { it.id.contains(query.trim(), ignoreCase = true) }
@@ -1913,13 +1912,6 @@ private fun SettingsScreen(
     appUpdateBusy: Boolean,
     onCheckForAppUpdate: () -> Unit,
     onInstallAppUpdate: () -> Unit,
-    username: String?,
-    authMessage: String,
-    authError: Boolean,
-    authLoading: Boolean,
-    deviceAuthorization: DeviceAuthorization?,
-    onStartOAuth: () -> Unit,
-    onDisconnect: () -> Unit,
     openRouterConnected: Boolean,
     openRouterKeyDraft: String,
     onOpenRouterKeyDraftChange: (String) -> Unit,
@@ -1951,78 +1943,6 @@ private fun SettingsScreen(
                 onCheck = onCheckForAppUpdate,
                 onInstall = onInstallAppUpdate
             )
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("🤗", fontSize = 25.sp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Hugging Face", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                username?.let { "متصل به‌عنوان $it" } ?: "مدل‌های هوش مصنوعی",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (username != null) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        }
-                    }
-                    if (username == null) {
-                        Button(
-                            onClick = onStartOAuth,
-                            enabled = !authLoading,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (authLoading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("اتصال Hugging Face")
-                        }
-                    } else {
-                        OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
-                            Text("قطع اتصال")
-                        }
-                    }
-                    if (deviceAuthorization != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text("کد تأیید", fontSize = 11.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Text(
-                                    deviceAuthorization.userCode,
-                                    fontSize = 25.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 3.sp,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    "پس از تأیید در مرورگر، اتصال خودکار کامل می‌شود.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                    if (authMessage.isNotBlank()) {
-                        Text(
-                            authMessage,
-                            fontSize = 11.sp,
-                            color = if (authError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
         }
         item {
             Card(
