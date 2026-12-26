@@ -8,7 +8,7 @@ AI DevTeam برای حساب GitHub از OAuth Device Flow استفاده می�
 2. Device Flow را در تنظیمات همان اپ فعال کن.
 3. مقدار Client ID را در مخزن از مسیر **Settings → Secrets and variables → Actions → Variables** با نام `GH_OAUTH_CLIENT_ID` ثبت کن.
 4. Workflow اندروید این مقدار را هنگام ساخت APK به BuildConfig تزریق می‌کند؛ Client Secret و توکن کاربر هرگز داخل APK یا مخزن قرار نمی‌گیرند.
-5. برنامه هنگام اتصال scopeهای `repo workflow` را درخواست می‌کند تا بتواند مخزن‌ها را مدیریت کند و Workflow خودکارسازی را اجرا کند.
+5. برنامه scope `repo` را درخواست می‌کند. طبق مستندات GitHub همین scope برای اجرای Workflow با OAuth App کافی است؛ scope اضافی `workflow` درخواست نمی‌شود.
 
 پس از ارتقای برنامه، اتصال قبلی GitHub را قطع و دوباره برقرار کن تا مجوز `workflow` هم صادر شود.
 

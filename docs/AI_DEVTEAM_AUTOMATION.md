@@ -47,7 +47,7 @@ This token is used by host-side scripts to read repo metadata and issue guidance
 
 By default, the runner uses `openrouter/openrouter/free`, OpenRouter's feature-filtered free-model router, which selects a model supporting required features such as tool calling. You can optionally override it by adding the Actions Variable `OPENHANDS_MODEL` with a compatible identifier such as `openrouter/provider/model-id`. Free-model context, quotas, availability, and coding quality vary; this is not a guarantee that every run will complete.
 
-The app's GitHub Device Flow token is separate from this Actions Secret. The Android app uses that token only to dispatch the workflow. Reconnect GitHub after upgrading so the app receives the added `workflow` OAuth scope.
+The app's GitHub Device Flow token is separate from this Actions Secret. The Android app uses its existing `repo` OAuth scope to dispatch the workflow; no additional `workflow` scope or GitHub re-login is required.
 
 ## Run behavior
 

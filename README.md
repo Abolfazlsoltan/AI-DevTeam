@@ -121,7 +121,7 @@ GitHub Actions با هر push به `main` و هر Pull Request، تست‌ها �
 مجوزهای پیشنهادی برای اتصال درون‌برنامه‌ای:
 - **Contents:** Read and write
 - **Pull requests:** Read and write
-- **Actions:** Read-only برای بررسی CI؛ برای اجرای Workflow خودکار، scope `workflow` نیز لازم است.
+- **Actions:** دسترسی لازم برای بررسی وضعیت CI؛ OAuth Device Flow از scope موجود `repo` برای dispatch استفاده می‌کند و scope اضافی درخواست نمی‌شود.
 - **Metadata:** Read-only
 
 پس از اتصال، اپ می‌تواند فایل‌های غیرمحرمانه Workspace را روی شاخه جدید منتشر کند، Pull Request بسازد و وضعیت GitHub Actions را بررسی کند. برنامه Pull Request را خودکار merge نمی‌کند.

@@ -103,7 +103,7 @@ class GitHubApiClient {
         require(clientId.isNotBlank()) { "اتصال GitHub برای این نسخه فعال نشده است." }
         val body = FormBody.Builder()
             .add("client_id", clientId.trim())
-            .add("scope", "repo workflow")
+            .add("scope", "repo")
             .build()
         val request = Request.Builder()
             .url("https://github.com/login/device/code")
